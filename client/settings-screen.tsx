@@ -24,6 +24,24 @@ const LATENCY_OPTIONS = [
   { value: "accurate", label: "Accurate: waits longer, fewer errors" },
 ];
 
+const UNLOAD_OPTIONS = [
+  { value: "10", label: "After 10 minutes unused" },
+  { value: "20", label: "After 20 minutes unused" },
+  { value: "60", label: "After 1 hour unused" },
+  { value: "never", label: "Never: keep it loaded until Paseo closes" },
+];
+
+function gb(bytes: number | null | undefined): string | null {
+  return typeof bytes === "number" ? `${(bytes / 1e9).toFixed(1)} GB` : null;
+}
+
+function memoryText(s: { loaded?: string[]; gpuBytes?: number | null; ramBytes?: number | null }): string {
+  const loaded = (s.loaded ?? []).map((m) => MODEL_LABELS[m as keyof typeof MODEL_LABELS]?.short ?? m);
+  if (loaded.length === 0) return "No model in memory. The next press loads one.";
+  const parts = [gb(s.gpuBytes) && `${gb(s.gpuBytes)} GPU memory`, gb(s.ramBytes) && `${gb(s.ramBytes)} RAM`].filter(Boolean);
+  return `${loaded.join(" and ")} loaded${parts.length ? `, using ${parts.join(" and ")}` : ""}.`;
+}
+
 function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
   useSubscription(downloadSubscription, { model }, (event) => {
@@ -72,6 +90,13 @@ export function createSettingsScreen(controller: DictationController) {
             <SettingsSelect label="Model" value={values.model} options={MODEL_OPTIONS} onValueChange={(model) => void save({ model: model as "nano" | "2b" })} />
             <SettingsSelect label="Language" value={values.language} options={LANGUAGES.map((l) => ({ ...l }))} onValueChange={(language) => void save({ language })} />
             <SettingsSelect label="Latency" value={values.latency} options={LATENCY_OPTIONS} onValueChange={(latency) => void save({ latency: latency as typeof values.latency })} />
+            <SettingsSelect
+              label="Free memory"
+              hint="Unloads the model when you have not dictated for this long. The next press loads it again, which takes a few seconds."
+              value={values.unloadAfter}
+              options={UNLOAD_OPTIONS}
+              onValueChange={(unloadAfter) => void save({ unloadAfter: unloadAfter as typeof values.unloadAfter })}
+            />
             {downloading ? (
               <Download model={downloading} onDone={() => { setDownloading(null); void status.refetch(); }} />
             ) : (
@@ -114,7 +139,7 @@ export function createSettingsScreen(controller: DictationController) {
                     ? String(status.error ?? "")
                     : !s.ok
                       ? s.message
-                      : `Python ${s.python}\n${s.cuda ? `GPU: ${s.gpu}` : "No CUDA GPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}`
+                      : `Python ${s.python}\n${s.cuda ? `GPU: ${s.gpu}` : "No CUDA GPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}\nIn memory: ${memoryText(s)}`
               }
               error={s && !s.ok ? "Not ready" : undefined}
             />

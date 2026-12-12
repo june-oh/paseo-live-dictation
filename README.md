@@ -16,19 +16,30 @@ Live Dictation uses Transcribe 2 instead, which covers 14 languages including th
 
 ## What you see
 
-- **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start and press it again to stop.
-- **The listening row.** While the microphone is open, a row above the composer shows a live waveform, the state (Starting, Listening, Finishing) and the model in use. The words themselves go into the prompt, not into this row.
+- **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start. While it records, it turns into a red stop icon. Press it again to stop.
+- **The listening row.** While the microphone is open, a red row above the composer shows a recording dot, a live waveform, the state (Starting, Listening, Finishing) and the model in use. The words themselves go into the prompt, not into this row.
 - **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.
-- **Sending stops it.** When you send the message, the microphone closes. Press the button again for the next prompt.
+- **Sending stops it.** You can press stop and then send, or just send. Sending closes the microphone too, and drops any words that are not in the prompt yet. Press the button again for the next prompt.
+- **Clicking elsewhere is safe.** If you click into the prompt or edit it while you speak, the next words still go where the dictation started, not to the cursor.
 
 If Nano mishears you, switch to 2B. It makes fewer mistakes, especially when you mix languages, and needs about 5 GB of GPU memory.
 
+## The first press, and freeing memory
+
+The first press starts a Python worker and loads the model into GPU memory. On an RTX 4090 with an NVMe disk, Nano is ready about 7 s after the press, and 2B is ready about 6 s after that. A slower disk or GPU, or the first run after a reboot, can take 20 to 30 s. The listening row shows Starting until the model is ready. Later presses start at once, because the model stays loaded.
+
+A loaded model holds memory even when you do not dictate. On that machine, Nano uses about 1.0 GB of GPU memory and 0.9 GB of RAM. Nano and 2B together use about 5.6 GB of GPU memory. Settings → Status shows what is loaded right now and how much memory it uses.
+
+To give that memory back, the worker quits after **Free memory** time without dictation: 10 minutes by default, or 20 minutes, 1 hour, or never. The next press loads the model again and takes the first-press time.
+
+Separately, the microphone closes by itself after a minute of silence, so a forgotten dictation does not keep recording.
+
 ## How it works
 
-1. The first press starts one Python worker on the Paseo daemon's computer. Nano loads first, in a few seconds, so you can talk right away. If you chose 2B, it loads in the background, and the next dictation uses it.
+1. The first press starts one Python worker on the Paseo daemon's computer. Nano loads first, so you can talk right away. If you chose 2B, it loads in the background, and the next dictation uses it.
 2. The worker records the microphone in 0.1 s blocks and feeds them to transcribe2-streaming. Every 0.5 s it decodes the audio so far. The worker commits a word only after the model has moved past it, so text in the prompt never changes.
-3. The plugin sends each committed piece to the app and inserts it at the cursor.
-4. Pressing the button again decodes the last words and inserts them before the microphone closes. After a minute of silence the worker stops by itself.
+3. The plugin sends each committed piece to the app. The first piece goes in at the cursor. Later pieces go right after the earlier ones, even if you moved the cursor.
+4. Pressing the button again decodes the last words and inserts them before the microphone closes.
 
 The worker runs with `HF_HUB_OFFLINE=1`. The plugin downloads model files only when you press Download in the settings.
 
@@ -64,10 +75,12 @@ Then open Settings → Plugins → Live Dictation:
 | Model | Nano · Fast, or 2B · Accurate |
 | Language | Detect automatically, or one of English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic |
 | Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
+| Free memory | After 10 minutes unused (default), 20 minutes, 1 hour, or never |
 
 ## Limits
 
 - One dictation at a time per daemon.
+- The plugin cannot lock or gray out the prompt box while you dictate, because Paseo's plugin API has no such control. You can still type during dictation. The dictated words stay together where they started.
 - Automatic language detection decides from the first words. If the first words come out in the wrong language, pick the language in the settings.
 - The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.
 

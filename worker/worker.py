@@ -4,9 +4,10 @@ The plugin server starts this file once and keeps it running, so a model loads o
 JSON lines: one command per line on stdin, one event per line on stdout.
 
 Commands
-  {"cmd": "status"}
+  {"cmd": "status"}                 also reports loaded models, GPU memory and RAM
   {"cmd": "warm", "models": [...]}  load models in the background, in order
   {"cmd": "start", "id": str, "model": "nano"|"2b", "language": str, "latency": str,
+   "idleStop": seconds of silence before the mic turns off, or null for never,
    "source": "mic"|"file", "path": str?}
   {"cmd": "stop", "id": str}      finish the utterance and send its last words
   {"cmd": "cancel", "id": str}    drop the session without decoding the rest
@@ -75,7 +76,7 @@ def status():
     return info
 
 
-IDLE_STOP_S = 60  # a microphone left on stops itself after this much silence
+IDLE_STOP_S = 60  # default: a microphone left on stops itself after this much silence
 PREVIEW_TOKENS = 12  # how far past the committed text the gray preview reads
 
 
@@ -144,9 +145,15 @@ def level(block):
     return round(min(1.0, max(0.0, (db + 60) / 50)), 3)
 
 
+def silence_text(seconds):
+    minutes = round(seconds / 60)
+    return "a minute" if minutes <= 1 else f"{minutes} minutes"
+
+
 class Session:
-    def __init__(self, sid, asr, source, path):
+    def __init__(self, sid, asr, source, path, idle_stop=IDLE_STOP_S):
         self.id, self.asr, self.source, self.path = sid, asr, source, path
+        self.idle_stop = idle_stop
         self.chunks = queue.Queue()
         self.stopping = threading.Event()   # finish: decode what is left
         self.cancelled = threading.Event()  # drop everything
@@ -197,8 +204,9 @@ class Session:
                 emit({"type": "level", "id": self.id, "value": loudness})
                 if loudness > 0.25:
                     last_sound = time.monotonic()
-                elif self.source == "mic" and not self.stopping.is_set() and time.monotonic() - last_sound > IDLE_STOP_S:
-                    emit({"type": "notice", "id": self.id, "message": "Stopped after a minute of silence."})
+                elif (self.source == "mic" and self.idle_stop is not None and not self.stopping.is_set()
+                      and time.monotonic() - last_sound > self.idle_stop):
+                    emit({"type": "notice", "id": self.id, "message": f"Stopped after {silence_text(self.idle_stop)} of silence."})
                     self.stopping.set()
                 updates = self.asr.push(chunk)
                 for u in updates:
@@ -262,6 +270,21 @@ class Worker:
                 self.loading.pop(model, None)
             done.set()
 
+    def usage(self):
+        """What this process holds right now: loaded models, GPU memory and RAM, in bytes."""
+        info = {"loaded": sorted(self.loaded)}
+        try:
+            import torch
+            info["gpuBytes"] = torch.cuda.memory_reserved() if torch.cuda.is_available() else 0
+        except Exception:
+            info["gpuBytes"] = None
+        try:
+            import psutil
+            info["ramBytes"] = psutil.Process().memory_info().rss
+        except Exception:
+            info["ramBytes"] = None
+        return info
+
     def warm(self, models):
         """Load models in the background, in order, so the first one is ready soonest."""
         with self.lock:
@@ -318,7 +341,7 @@ class Worker:
     def handle(self, msg):
         cmd = msg.get("cmd")
         if cmd == "status":
-            emit(status())
+            emit({**status(), **self.usage()})
         elif cmd == "warm":
             self.warm(msg.get("models", ["nano"]))
         elif cmd == "start":
@@ -339,7 +362,7 @@ class Worker:
                 emit({"type": "error", "id": sid, "message": f"{type(exc).__name__}: {exc}"})
                 emit({"type": "stopped", "id": sid})
                 return
-            self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"))
+            self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"), msg.get("idleStop", IDLE_STOP_S))
             self.session.thread.start()
         elif cmd in ("stop", "cancel"):
             s = self.session
@@ -359,6 +382,45 @@ def download(model):
     print(json.dumps({"type": "downloaded", "model": model}), flush=True)
 
 
+def stdin_lines():
+    """Lines from stdin, UTF-8.
+
+    On Windows, while one thread waits in a read on a pipe, GetFileType on that pipe blocks too, and
+    the C runtime of every DLL loaded in another thread calls it. A model loading in the background
+    froze until the next command arrived. So the worker never leaves a read pending: it asks the
+    pipe how many bytes are waiting and reads only those.
+    """
+    if os.name != "nt":
+        yield from sys.stdin
+        return
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                                  ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    kernel32.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+                                       ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    buf = ctypes.create_string_buffer(65536)
+    avail, got = wintypes.DWORD(), wintypes.DWORD()
+    pending = b""
+    while True:
+        if not kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None):
+            break  # the plugin closed the pipe
+        if not avail.value:
+            time.sleep(0.03)
+            continue
+        if not kernel32.ReadFile(handle, buf, min(avail.value, len(buf)), ctypes.byref(got), None) or not got.value:
+            break
+        pending += buf.raw[:got.value]
+        *lines, pending = pending.split(bytes([10]))
+        for line in lines:
+            yield line.decode("utf-8", "replace")
+    if pending:
+        yield pending.decode("utf-8", "replace")
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stdin.reconfigure(encoding="utf-8")
@@ -367,7 +429,7 @@ def main():
         return
     worker = Worker()
     emit({"type": "ready"})
-    for line in sys.stdin:
+    for line in stdin_lines():
         line = line.strip()
         if not line:
             continue

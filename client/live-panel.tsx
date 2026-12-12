@@ -70,12 +70,13 @@ export function LivePanel({
         paddingRight: onStop && listening ? 3 : 10,
         borderRadius: 14,
         borderWidth: 1,
-        borderColor: c.border,
+        borderColor: listening ? c.statusDanger : c.border,
         backgroundColor: c.surface1,
       }}
     >
-      <Waveform levels={state.levels} color={listening ? c.accent : c.foregroundMuted} live={listening} />
-      <Text style={{ fontSize: 12, color: c.foreground }}>{statusText(state)}</Text>
+      {listening ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.statusDanger }} /> : null}
+      <Waveform levels={state.levels} color={listening ? c.statusDanger : c.foregroundMuted} live={listening} />
+      <Text style={{ fontSize: 12, color: listening ? c.statusDanger : c.foreground }}>{statusText(state)}</Text>
       {modelText && onPickModel ? (
         <Pressable
           accessibilityRole="button"

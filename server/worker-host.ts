@@ -33,6 +33,38 @@ export class WorkerHost {
   private stderrTail: string[] = [];
   private sessions = new Map<string, (event: WorkerEvent) => void>();
   private statusWaiters: ((event: WorkerEvent) => void)[] = [];
+  private unloadTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleMs: number | null = null;
+
+  /**
+   * Quits the worker after `ms` with no dictation, freeing its GPU memory and RAM. Null keeps it.
+   * The clock restarts after every session; the next press starts a new worker.
+   */
+  unloadAfter(ms: number | null) {
+    this.idleMs = ms;
+    this.armUnload();
+  }
+
+  /** Quits after `ms` unless something uses the worker first; leaves the idle setting alone. */
+  quitIfIdle(ms: number) {
+    if (this.unloadTimer || !this.child || this.sessions.size > 0) return;
+    this.unloadTimer = setTimeout(() => {
+      this.unloadTimer = null;
+      if (this.sessions.size === 0) this.dispose();
+    }, ms);
+    this.unloadTimer.unref?.();
+  }
+
+  private armUnload() {
+    if (this.unloadTimer) clearTimeout(this.unloadTimer);
+    this.unloadTimer = null;
+    if (this.idleMs === null || !this.child || this.sessions.size > 0) return;
+    this.unloadTimer = setTimeout(() => {
+      this.unloadTimer = null;
+      if (this.sessions.size === 0) this.dispose();
+    }, this.idleMs);
+    this.unloadTimer.unref?.();
+  }
 
   private start(python: string): ChildProcessWithoutNullStreams {
     if (this.child && this.python === python) return this.child;
@@ -106,8 +138,13 @@ export class WorkerHost {
   listen(python: string, command: Record<string, unknown> & { id: string }, onEvent: (event: WorkerEvent) => void) {
     if (this.sessions.size > 0) throw new Error("Dictation is already running.");
     const child = this.start(python); // may replace the worker, so register the session after
+    if (this.unloadTimer) clearTimeout(this.unloadTimer);
+    this.unloadTimer = null;
     this.sessions.set(command.id, (event) => {
-      if (event.type === "stopped") this.sessions.delete(command.id);
+      if (event.type === "stopped") {
+        this.sessions.delete(command.id);
+        this.armUnload();
+      }
       onEvent(event);
     });
     child.stdin.write(JSON.stringify({ cmd: "start", ...command }) + "\n");
@@ -129,6 +166,8 @@ export class WorkerHost {
   }
 
   dispose() {
+    if (this.unloadTimer) clearTimeout(this.unloadTimer);
+    this.unloadTimer = null;
     const child = this.child;
     this.child = null;
     if (child) void terminateProcess(child);

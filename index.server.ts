@@ -19,9 +19,19 @@ export default function contribute(server: PluginServerContext) {
     return state.values;
   }
 
+  // After the chosen idle time the worker quits, which frees the model's GPU memory and RAM.
+  async function unloadLater() {
+    const { unloadAfter } = await current();
+    worker.unloadAfter(unloadAfter === "never" ? null : Number(unloadAfter) * 60_000);
+  }
+
   server.handle(statusRpc, async () => {
     const { python } = await current();
+    // Checking the status should not start a worker that stays in memory.
+    const wasRunning = worker.running;
     const s = await worker.status(python);
+    if (wasRunning) void unloadLater().catch(() => undefined);
+    else worker.quitIfIdle(30_000);
     if (!s.package) return { ok: false, message: String(s.message ?? "The speech worker is not available.") };
     return {
       ok: true,
@@ -30,6 +40,9 @@ export default function contribute(server: PluginServerContext) {
       gpu: (s.gpu as string | null) ?? null,
       microphone: (s.microphone as string | null) ?? null,
       models: s.models as Record<string, boolean>,
+      loaded: (s.loaded as string[] | undefined) ?? [],
+      gpuBytes: (s.gpuBytes as number | null | undefined) ?? null,
+      ramBytes: (s.ramBytes as number | null | undefined) ?? null,
     };
   });
 
@@ -38,6 +51,7 @@ export default function contribute(server: PluginServerContext) {
   const warm = async () => {
     const { python, model } = await current();
     worker.warm(python, model === "nano" ? ["nano"] : ["nano", model]);
+    await unloadLater();
   };
   server.handle(warmRpc, async () => {
     await warm();

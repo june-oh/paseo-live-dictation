@@ -2,7 +2,7 @@ Live Dictation adds a button to the Paseo composer. While you speak, each word g
 
 ## How it works
 
-The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted. When you press the button again, the worker decodes the last words and inserts them before it stops.
+The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted. When you press the button again or send the message, the microphone closes. A stop press first decodes and inserts the last words.
 
 Audio and text stay on that computer. The plugin sends nothing to a speech service.
 
@@ -18,10 +18,13 @@ Audio and text stay on that computer. The plugin sends nothing to a speech servi
 - Model: Nano is faster. 2B is more accurate, especially with mixed languages, and needs about 5 GB of GPU memory. You can also switch from the model name in the listening row above the composer.
 - Language: Detect automatically, or one of the 14 languages the model supports (English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek and Arabic).
 - Latency: Low shows words sooner. Accurate waits longer and makes fewer errors.
+- Free memory: the worker quits and frees the model's memory after 10 minutes without dictation. You can choose 20 minutes, 1 hour or never. Status shows what is loaded and how much memory it uses.
 - Try it: speak into the microphone and see the transcript in settings, without touching a prompt.
 
 ## Limits
 
 - One dictation runs at a time on a daemon.
-- The first press after a restart loads the model, which takes a few seconds.
+- The first press loads the model. Nano takes about 7 s on an RTX 4090 and can take 20 to 30 s on slower machines. The same wait comes back after the worker frees its memory.
+- The microphone closes by itself after a minute of silence.
+- Plugins cannot lock the prompt box. You can type while dictating, and the dictated words stay where they started.
 - The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.

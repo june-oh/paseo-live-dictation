@@ -4,6 +4,9 @@ import { z } from "zod";
 export const MODELS = ["nano", "2b"] as const;
 export type Model = (typeof MODELS)[number];
 export const LATENCIES = ["low", "balanced", "accurate"] as const;
+// Minutes without dictation before the speech worker quits and frees its GPU memory and RAM.
+// The next press loads the model again. "never" keeps it loaded until Paseo closes.
+export const UNLOAD_AFTER = ["10", "20", "60", "never"] as const;
 
 export const MODEL_LABELS: Record<Model, { label: string; short: string; description: string }> = {
   nano: { label: "Nano · Fast", short: "Nano", description: "Starts in seconds and uses little GPU memory." },
@@ -38,6 +41,7 @@ export const dictationSettings = defineSettings({
     model: z.enum(MODELS).default("nano"),
     language: z.string().default("auto"),
     latency: z.enum(LATENCIES).default("balanced"),
+    unloadAfter: z.enum(UNLOAD_AFTER).default("10"),
   }),
 });
 
@@ -52,6 +56,10 @@ export const statusRpc = defineRpc({
     gpu: z.string().nullable().optional(),
     microphone: z.string().nullable().optional(),
     models: z.record(z.string(), z.boolean()).optional(),
+    // What the speech worker holds now. `loaded` is empty when nothing is in memory.
+    loaded: z.array(z.string()).optional(),
+    gpuBytes: z.number().nullable().optional(),
+    ramBytes: z.number().nullable().optional(),
   }),
 });
 

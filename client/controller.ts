@@ -31,6 +31,8 @@ export interface DictationState {
   levels: readonly number[];
   /** The model actually listening, once started. */
   model: string | null;
+  /** Seconds the last model load took in this app session, shown as the expected wait. */
+  lastLoadSeconds: number | null;
   /** "cuda" or "cpu", once started. */
   device: string | null;
   /** GPU memory and RAM the speech worker holds, in bytes, once started. */
@@ -47,6 +49,7 @@ const IDLE: DictationState = {
   preview: "",
   levels: new Array(LEVELS).fill(0),
   model: null,
+  lastLoadSeconds: null,
   device: null,
   gpuBytes: null,
   ramBytes: null,
@@ -172,8 +175,10 @@ export class DictationController {
     this.expected = null;
     this.written.clear();
     this.queued = [];
-    this.update({ ...IDLE, phase: "loading" });
+    this.update({ ...IDLE, phase: "loading", lastLoadSeconds: this.state.lastLoadSeconds });
     let first = true;
+    const pressedAt = Date.now();
+    let loadedModel = false; // the worker loaded a model for this press, rather than reusing one
     return new Promise<void>((resolve, reject) => {
       let settled = false;
       const done = (error?: Error) => {
@@ -191,7 +196,7 @@ export class DictationController {
         this.queued = [];
         this.sink = null;
         this.expected = null;
-        this.update({ ...IDLE, error: error?.message ?? this.state.error });
+        this.update({ ...IDLE, lastLoadSeconds: this.state.lastLoadSeconds, error: error?.message ?? this.state.error });
         // A cancel the user chose is not an error, even before the microphone opened.
         const chose = this.userCancelled;
         this.userCancelled = false;
@@ -204,6 +209,7 @@ export class DictationController {
           if (this.id !== id) return;
           switch (event.type) {
             case "loading":
+              loadedModel = true;
               this.update({ phase: "loading" });
               break;
             case "started":
@@ -211,6 +217,7 @@ export class DictationController {
                 phase: this.state.phase === "finishing" ? "finishing" : "listening",
                 model: event.model ?? null,
                 device: event.device ?? null,
+                ...(loadedModel ? { lastLoadSeconds: Math.round((Date.now() - pressedAt) / 1000) } : {}),
                 gpuBytes: event.gpuBytes ?? null,
                 ramBytes: event.ramBytes ?? null,
               });

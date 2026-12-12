@@ -67,6 +67,16 @@ function useLoadingSeconds(loading: boolean): number {
   return seconds;
 }
 
+/**
+ * How long the wait should be. Measured on an RTX 4090: Nano is ready about 7 s after a cold press,
+ * 2B about 6 s after that. After one load, the time it actually took here.
+ */
+function loadHint(last: number | null, model: string, seconds: number): string {
+  const expected = last ?? (model === "2b" ? 15 : 10);
+  if (seconds > expected + 10) return "Taking longer than usual";
+  return last !== null ? `Took ${last} s last time` : `First start takes about ${expected} s`;
+}
+
 function statusText(state: DictationState): string {
   if (state.phase === "loading") return "Loading";
   if (state.phase === "finishing") return "Finishing";
@@ -130,7 +140,7 @@ export function LivePanel({
           Loading {loadingName}…{seconds > 0 ? ` ${seconds} s` : ""}
         </Text>
         <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
-          {seconds >= 15 ? "First start can take a while" : "You can talk when it turns red"}
+          {loadHint(state.lastLoadSeconds, chosenModel ?? "nano", seconds)}
         </Text>
         {onCancel ? (
           <Pressable

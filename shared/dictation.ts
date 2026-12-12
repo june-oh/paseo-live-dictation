@@ -2,7 +2,13 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 
 export const MODELS = ["nano", "2b"] as const;
+export type Model = (typeof MODELS)[number];
 export const LATENCIES = ["low", "balanced", "accurate"] as const;
+
+export const MODEL_LABELS: Record<Model, { label: string; short: string; description: string }> = {
+  nano: { label: "Nano · Fast", short: "Nano", description: "Starts in seconds and uses little GPU memory." },
+  "2b": { label: "2B · Accurate", short: "2B", description: "Fewer mistakes, especially in mixed languages. Needs about 5 GB of GPU memory." },
+};
 
 // The 14 languages Cohere Transcribe 2 supports. "auto" lets the model detect the language.
 export const LANGUAGES = [
@@ -61,7 +67,8 @@ export const listenSubscription = defineSubscription({
   input: z.object({ id: z.string(), path: z.string().optional() }),
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("loading") }),
-    z.object({ type: z.literal("started") }),
+    // `model` is the model actually listening: Nano while a bigger one is still loading.
+    z.object({ type: z.literal("started"), model: z.string().optional() }),
     z.object({ type: z.literal("text"), text: z.string() }),
     // A guess at the words past the committed text, shown in gray; replaced on every step.
     z.object({ type: z.literal("preview"), text: z.string() }),

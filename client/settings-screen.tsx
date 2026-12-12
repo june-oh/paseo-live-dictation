@@ -10,14 +10,14 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Text } from "react-native";
-import { dictationSettings, downloadSubscription, LANGUAGES, statusRpc } from "../shared/dictation";
+import { dictationSettings, downloadSubscription, LANGUAGES, MODEL_LABELS, MODELS, statusRpc } from "../shared/dictation";
 import type { DictationController } from "./controller";
 import { LivePanel } from "./live-panel";
 
-const MODEL_OPTIONS = [
-  { value: "nano", label: "Nano (0.9 GB download, faster)" },
-  { value: "2b", label: "2B (4.3 GB download, more accurate, needs a GPU)" },
-];
+const MODEL_OPTIONS = MODELS.map((value) => ({
+  value,
+  label: `${MODEL_LABELS[value].label}: ${MODEL_LABELS[value].description} Download ${value === "nano" ? "0.9" : "4.3"} GB.`,
+}));
 const LATENCY_OPTIONS = [
   { value: "low", label: "Low: words appear sooner" },
   { value: "balanced", label: "Balanced" },
@@ -140,7 +140,7 @@ export function createSettingsScreen(controller: DictationController) {
               }}
             />
             <SettingsRow label="Transcript" hint={preview || "Text appears here while you speak."} error={previewError ?? undefined} />
-            {phase !== "idle" && controller.isOwner(owner) ? <LivePanel state={live} theme={theme} showText={false} /> : null}
+            {phase !== "idle" && controller.isOwner(owner) ? <LivePanel state={live} theme={theme} /> : null}
           </SettingsCard>
         </SettingsSection>
       </>

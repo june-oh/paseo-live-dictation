@@ -185,7 +185,7 @@ class Session:
                 self.chunks.put(None)
 
         threading.Thread(target=guarded, daemon=True).start()
-        emit({"type": "started", "id": self.id})
+        emit({"type": "started", "id": self.id, "model": getattr(self.asr, "name", "")})
         shown_preview = ""
         last_sound = time.monotonic()
         try:
@@ -249,6 +249,7 @@ class Worker:
             raise RuntimeError(f"The {model} model failed to load.")
         try:
             asr = preview_transcriber()(model, language="ko")
+            asr.name = model
             with self.lock:
                 self.loaded[model] = asr
             emit({"type": "loaded", "model": model})
@@ -309,7 +310,7 @@ class Worker:
                 emit({"type": "loading", "id": sid})
                 nano = self.load("nano")
             self.warm([model])
-            emit({"type": "notice", "id": sid, "message": f"Using Nano until {model.upper()} has loaded."})
+            emit({"type": "notice", "id": sid, "message": f"{model.upper()} loading"})
             return nano
         emit({"type": "loading", "id": sid})
         return self.load(model)

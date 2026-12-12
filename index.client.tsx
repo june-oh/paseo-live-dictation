@@ -3,12 +3,14 @@ import { useSyncExternalStore } from "react";
 import { DictationController } from "./client/controller";
 import { createDictateItem } from "./client/dictate-item";
 import { LivePanel } from "./client/live-panel";
+import { ModelItem } from "./client/model-item";
 import { createSettingsScreen } from "./client/settings-screen";
 
 export default function contribute(client: PluginClientContext) {
   const controller = new DictationController(client);
   const cleanups = [
     client.addComposerItem({ id: "dictate", Component: createDictateItem(controller) }),
+    client.addComposerItem({ id: "model", Component: ModelItem }),
     client.addSettingsScreen({
       id: "settings",
       title: "Transcribe 2 dictation",

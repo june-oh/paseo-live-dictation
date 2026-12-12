@@ -17,6 +17,8 @@ export interface DictationState {
   preview: string;
   /** Recent loudness values, oldest first, from 0 to 1. */
   levels: readonly number[];
+  /** The model actually listening, once started. */
+  model: string | null;
   notice: string | null;
   error: string | null;
 }
@@ -27,6 +29,7 @@ const IDLE: DictationState = {
   committed: "",
   preview: "",
   levels: new Array(LEVELS).fill(0),
+  model: null,
   notice: null,
   error: null,
 };
@@ -114,7 +117,10 @@ export class DictationController {
               this.update({ phase: "loading" });
               break;
             case "started":
-              this.update({ phase: this.state.phase === "finishing" ? "finishing" : "listening" });
+              this.update({
+                phase: this.state.phase === "finishing" ? "finishing" : "listening",
+                model: event.model ?? null,
+              });
               done();
               break;
             case "text": {

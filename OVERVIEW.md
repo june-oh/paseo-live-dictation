@@ -2,16 +2,24 @@ Live Dictation adds a button to the Paseo composer. While you speak, each word g
 
 ## How it works
 
-The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted. When you press the button again or send the message, the microphone closes. A stop press first decodes and inserts the last words.
+The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted.
 
 Audio and text stay on that computer. The plugin sends nothing to a speech service.
+
+While it records, the toolbar button turns into a red stop icon. Above existing agent chats, a red row shows a waveform, the model and the memory it holds. Press stop to insert the last words, or send the message, which also closes the microphone.
+
+## What it runs and stores
+
+- It runs the Python executable you enter in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
+- It records the default microphone of the computer where the Paseo daemon runs.
+- The worker runs offline. Model files download only when you press Download in the settings.
 
 ## Setup
 
 - Run the Paseo daemon on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
 - Install Python 3.11 or newer with `transcribe2-streaming` and `sounddevice`. The README has the commands. Use a CUDA GPU if you can. On a CPU, use the Nano model.
 - In the plugin settings, enter the path to that Python executable and press Check.
-- Download a model with the settings button. The plugin downloads nothing until you press it. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
+- Download a model with the settings button. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
 
 ## Settings
 
@@ -24,7 +32,7 @@ Audio and text stay on that computer. The plugin sends nothing to a speech servi
 ## Limits
 
 - One dictation runs at a time on a daemon.
-- The first press loads the model. Nano takes about 7 s on an RTX 4090 and can take 20 to 30 s on slower machines. The same wait comes back after the worker frees its memory.
+- The first press loads the model. Nano takes about 7 s on an RTX 4090 and longer on slower machines. The same wait comes back after the worker frees its memory.
 - The microphone closes by itself after a minute of silence.
 - Plugins cannot lock the prompt box. You can type while dictating, and the dictated words stay where they started.
 - The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.

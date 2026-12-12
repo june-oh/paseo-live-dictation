@@ -108,7 +108,7 @@ export function LivePanel({
           <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
             {modelText}
           </Text>
-          <Text style={{ fontSize: 9, color: c.foregroundMuted }}>▾</Text>
+          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>▾</Text>
         </Pressable>
       ) : modelText ? (
         <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>

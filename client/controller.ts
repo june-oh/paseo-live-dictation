@@ -31,6 +31,9 @@ export interface DictationState {
   levels: readonly number[];
   /** The model actually listening, once started. */
   model: string | null;
+  /** GPU memory and RAM the speech worker holds, in bytes, once started. */
+  gpuBytes: number | null;
+  ramBytes: number | null;
   notice: string | null;
   error: string | null;
 }
@@ -42,6 +45,8 @@ const IDLE: DictationState = {
   preview: "",
   levels: new Array(LEVELS).fill(0),
   model: null,
+  gpuBytes: null,
+  ramBytes: null,
   notice: null,
   error: null,
 };
@@ -199,6 +204,8 @@ export class DictationController {
               this.update({
                 phase: this.state.phase === "finishing" ? "finishing" : "listening",
                 model: event.model ?? null,
+                gpuBytes: event.gpuBytes ?? null,
+                ramBytes: event.ramBytes ?? null,
               });
               done();
               break;

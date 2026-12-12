@@ -76,7 +76,13 @@ export const listenSubscription = defineSubscription({
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("loading") }),
     // `model` is the model actually listening: Nano while a bigger one is still loading.
-    z.object({ type: z.literal("started"), model: z.string().optional() }),
+    z.object({
+      type: z.literal("started"),
+      model: z.string().optional(),
+      // Memory the speech worker holds once the model is ready, in bytes.
+      gpuBytes: z.number().optional(),
+      ramBytes: z.number().optional(),
+    }),
     z.object({ type: z.literal("text"), text: z.string() }),
     // A guess at the words past the committed text, shown in gray; replaced on every step.
     z.object({ type: z.literal("preview"), text: z.string() }),

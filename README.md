@@ -17,7 +17,7 @@ Live Dictation uses Transcribe 2 instead, which covers 14 languages including th
 ## What you see
 
 - **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start. While it records, it turns into a red stop icon. Press it again to stop.
-- **The listening row.** While the microphone is open, a red row above the composer shows a recording dot, a live waveform, the state (Starting, Listening, Finishing) and the model in use. The words themselves go into the prompt, not into this row.
+- **The listening row.** While the microphone is open, a red row above the composer shows a recording dot, a live waveform, the state (Starting, Listening, Finishing), the model in use and the memory it holds (for example `Nano · GPU 1.0 GB · RAM 0.9 GB`). The words themselves go into the prompt, not into this row.
 - **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.
 - **Sending stops it.** You can press stop and then send, or just send. Sending closes the microphone too, and drops any words that are not in the prompt yet. Press the button again for the next prompt.
 - **Clicking elsewhere is safe.** If you click into the prompt or edit it while you speak, the next words still go where the dictation started, not to the cursor.

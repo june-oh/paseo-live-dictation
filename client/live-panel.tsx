@@ -26,6 +26,16 @@ function Waveform({ levels, color, live }: { levels: readonly number[]; color: s
   );
 }
 
+/** "GPU 1.0 GB · RAM 0.9 GB": what the speech worker holds while you dictate. */
+function memoryLabel(state: DictationState): string | null {
+  const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+  const parts = [
+    state.gpuBytes ? `GPU ${gb(state.gpuBytes)}` : null,
+    state.ramBytes ? `RAM ${gb(state.ramBytes)}` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 function statusText(state: DictationState): string {
   if (state.phase === "loading") return "Starting…";
   if (state.phase === "finishing") return "Finishing";
@@ -55,7 +65,10 @@ export function LivePanel({
   const name = (m: string) => MODEL_LABELS[m as keyof typeof MODEL_LABELS]?.short ?? m;
   const model = state.model ? name(state.model) : null;
   const next = chosenModel && state.model && chosenModel !== state.model ? name(chosenModel) : null;
-  const modelText = model ? `${model}${next ? ` → ${next} next time` : state.notice ? ` · ${state.notice}` : ""}` : null;
+  const memory = memoryLabel(state);
+  const modelText = model
+    ? `${model}${memory ? ` · ${memory}` : ""}${next ? ` → ${next} next time` : state.notice ? ` · ${state.notice}` : ""}`
+    : null;
   const listening = state.phase === "listening";
   return (
     <View

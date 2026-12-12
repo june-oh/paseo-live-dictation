@@ -14,7 +14,7 @@ Commands
 
 Events
   {"type": "status", ...}
-  {"type": "loading", "id"}, {"type": "started", "id"}
+  {"type": "loading", "id"}, {"type": "started", "id", "model", "gpuBytes", "ramBytes"}
   {"type": "text", "id", "text": new committed text}
   {"type": "preview", "id", "text": gray guess past the committed text}
   {"type": "level", "id", "value": microphone loudness 0..1, ten times a second}
@@ -151,8 +151,9 @@ def silence_text(seconds):
 
 
 class Session:
-    def __init__(self, sid, asr, source, path, idle_stop=IDLE_STOP_S):
+    def __init__(self, sid, asr, source, path, idle_stop=IDLE_STOP_S, usage=None):
         self.id, self.asr, self.source, self.path = sid, asr, source, path
+        self.usage = usage or (lambda: {})
         self.idle_stop = idle_stop
         self.chunks = queue.Queue()
         self.stopping = threading.Event()   # finish: decode what is left
@@ -192,7 +193,9 @@ class Session:
                 self.chunks.put(None)
 
         threading.Thread(target=guarded, daemon=True).start()
-        emit({"type": "started", "id": self.id, "model": getattr(self.asr, "name", "")})
+        used = self.usage()
+        emit({"type": "started", "id": self.id, "model": getattr(self.asr, "name", ""),
+              "gpuBytes": used.get("gpuBytes"), "ramBytes": used.get("ramBytes")})
         shown_preview = ""
         last_sound = time.monotonic()
         try:
@@ -362,7 +365,7 @@ class Worker:
                 emit({"type": "error", "id": sid, "message": f"{type(exc).__name__}: {exc}"})
                 emit({"type": "stopped", "id": sid})
                 return
-            self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"), msg.get("idleStop", IDLE_STOP_S))
+            self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"), msg.get("idleStop", IDLE_STOP_S), self.usage)
             self.session.thread.start()
         elif cmd in ("stop", "cancel"):
             s = self.session

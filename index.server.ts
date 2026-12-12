@@ -104,7 +104,12 @@ export default function contribute(server: PluginServerContext) {
             } else if (event.type === "error") {
               send({ type: "error", message: String(event.message) });
             } else if (event.type === "started") {
-              send({ type: "started", ...(event.model ? { model: String(event.model) } : {}) });
+              send({
+                type: "started",
+                ...(event.model ? { model: String(event.model) } : {}),
+                ...(typeof event.gpuBytes === "number" ? { gpuBytes: event.gpuBytes } : {}),
+                ...(typeof event.ramBytes === "number" ? { ramBytes: event.ramBytes } : {}),
+              });
             } else if (event.type === "loading") {
               send({ type: "loading" });
             }

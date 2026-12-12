@@ -1,0 +1,89 @@
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const MODELS = ["nano", "2b"] as const;
+export const LATENCIES = ["low", "balanced", "accurate"] as const;
+
+// The 14 languages Cohere Transcribe 2 supports. "auto" lets the model detect the language.
+export const LANGUAGES = [
+  { value: "auto", label: "Detect automatically" },
+  { value: "en", label: "English" },
+  { value: "ko", label: "Korean" },
+  { value: "ja", label: "Japanese" },
+  { value: "zh", label: "Chinese" },
+  { value: "vi", label: "Vietnamese" },
+  { value: "fr", label: "French" },
+  { value: "de", label: "German" },
+  { value: "es", label: "Spanish" },
+  { value: "it", label: "Italian" },
+  { value: "pt", label: "Portuguese" },
+  { value: "nl", label: "Dutch" },
+  { value: "pl", label: "Polish" },
+  { value: "el", label: "Greek" },
+  { value: "ar", label: "Arabic" },
+] as const;
+
+export const dictationSettings = defineSettings({
+  id: "dictation",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    python: z.string().default("python"),
+    model: z.enum(MODELS).default("nano"),
+    language: z.string().default("auto"),
+    latency: z.enum(LATENCIES).default("balanced"),
+  }),
+});
+
+export const statusRpc = defineRpc({
+  name: "dictation.status",
+  input: z.object({}),
+  output: z.object({
+    ok: z.boolean(),
+    message: z.string().optional(),
+    python: z.string().optional(),
+    cuda: z.boolean().optional(),
+    gpu: z.string().nullable().optional(),
+    microphone: z.string().nullable().optional(),
+    models: z.record(z.string(), z.boolean()).optional(),
+  }),
+});
+
+export const stopRpc = defineRpc({
+  name: "dictation.stop",
+  input: z.object({ id: z.string() }),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const listenSubscription = defineSubscription({
+  name: "dictation.listen",
+  // `path` feeds an audio file at speaking speed instead of the microphone, for testing.
+  input: z.object({ id: z.string(), path: z.string().optional() }),
+  event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("loading") }),
+    z.object({ type: z.literal("started") }),
+    z.object({ type: z.literal("text"), text: z.string() }),
+    // A guess at the words past the committed text, shown in gray; replaced on every step.
+    z.object({ type: z.literal("preview"), text: z.string() }),
+    // Microphone loudness from 0 to 1, ten times a second.
+    z.object({ type: z.literal("level"), value: z.number() }),
+    z.object({ type: z.literal("notice"), message: z.string() }),
+    z.object({ type: z.literal("error"), message: z.string() }),
+  ]),
+});
+
+/** Loads Nano, then the chosen model, in the background so the first press starts quickly. */
+export const warmRpc = defineRpc({
+  name: "dictation.warm",
+  input: z.object({}),
+  output: z.object({ ok: z.boolean() }),
+});
+
+export const downloadSubscription = defineSubscription({
+  name: "dictation.download",
+  input: z.object({ model: z.enum(MODELS) }),
+  event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("done") }),
+    z.object({ type: z.literal("error"), message: z.string() }),
+  ]),
+});

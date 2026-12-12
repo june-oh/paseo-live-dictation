@@ -1,0 +1,9 @@
+{
+  "id": "transcribe2-dictation",
+  "name": "Transcribe 2 dictation",
+  "description": "Live dictation in the composer with Cohere Transcribe 2, running on your own computer.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.20.2"
+  }
+}

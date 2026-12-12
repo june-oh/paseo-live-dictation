@@ -1,0 +1,384 @@
+"""Speech worker for the Transcribe 2 dictation plugin.
+
+The plugin server starts this file once and keeps it running, so a model loads only once. It speaks
+JSON lines: one command per line on stdin, one event per line on stdout.
+
+Commands
+  {"cmd": "status"}
+  {"cmd": "warm", "models": [...]}  load models in the background, in order
+  {"cmd": "start", "id": str, "model": "nano"|"2b", "language": str, "latency": str,
+   "source": "mic"|"file", "path": str?}
+  {"cmd": "stop", "id": str}      finish the utterance and send its last words
+  {"cmd": "cancel", "id": str}    drop the session without decoding the rest
+
+Events
+  {"type": "status", ...}
+  {"type": "loading", "id"}, {"type": "started", "id"}
+  {"type": "text", "id", "text": new committed text}
+  {"type": "preview", "id", "text": gray guess past the committed text}
+  {"type": "level", "id", "value": microphone loudness 0..1, ten times a second}
+  {"type": "notice", "id", "message"}
+  {"type": "stopped", "id"}, {"type": "error", "id"?, "message"}
+
+Run with --download MODEL to fetch a model into the Hugging Face cache. The plugin runs the worker
+itself with HF_HUB_OFFLINE=1, so nothing downloads unless the user asked for it in settings.
+"""
+import json
+import os
+import queue
+import sys
+import threading
+import time
+
+SR = 16000
+CHUNK = int(0.1 * SR)
+_out_lock = threading.Lock()
+
+
+def emit(event):
+    line = json.dumps(event, ensure_ascii=False)
+    with _out_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+def model_cached(model):
+    from huggingface_hub import snapshot_download
+    from transcribe2_streaming.core import MODELS
+    repo, rev = MODELS[model]
+    try:
+        snapshot_download(repo, revision=rev, local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
+def status():
+    info = {"type": "status", "python": sys.version.split()[0], "executable": sys.executable}
+    try:
+        import torch
+        import transcribe2_streaming  # noqa: F401
+        info["package"] = True
+        info["cuda"] = torch.cuda.is_available()
+        info["gpu"] = torch.cuda.get_device_name(0) if info["cuda"] else None
+    except Exception as exc:  # the package or torch is missing
+        info["package"] = False
+        info["message"] = f"{type(exc).__name__}: {exc}"
+        return info
+    try:
+        import sounddevice as sd
+        info["microphone"] = sd.query_devices(kind="input")["name"]
+    except Exception as exc:
+        info["microphone"] = None
+        info["microphoneError"] = f"{type(exc).__name__}: {exc}"
+    info["models"] = {m: model_cached(m) for m in ("nano", "2b")}
+    return info
+
+
+IDLE_STOP_S = 60  # a microphone left on stops itself after this much silence
+PREVIEW_TOKENS = 12  # how far past the committed text the gray preview reads
+
+
+def preview_transcriber():
+    """A StreamingTranscriber that also reads a few tokens past the stop point, shown as a gray preview.
+
+    The preview is never committed: the next step decodes again from the committed text."""
+    from transcribe2_streaming.core import StreamingTranscriber
+    import torch
+
+    class Previewing(StreamingTranscriber):
+        preview = ()
+
+        @torch.inference_mode()
+        def _decode(self, enc, n_frames, max_new, use_stop):
+            feed, cache, toks, frames, preview = self.prompt + self.committed, None, [], [], []
+            stopped = False
+            while True:
+                if not stopped and len(toks) >= max(0, max_new):
+                    if not use_stop:
+                        break
+                    stopped = True  # step budget used up: the rest is preview
+                if stopped and len(preview) >= PREVIEW_TOKENS:
+                    break
+                out = self.model(encoder_outputs=enc, decoder_input_ids=torch.tensor([feed], device=self.device),
+                                 cache=cache, use_cache=True, output_attentions=not stopped)
+                cache = out.cache
+                tok = int(out.logits[0, -1].argmax())
+                if tok == self.eos:
+                    break
+                feed = [tok]
+                if stopped:
+                    preview.append(tok)
+                    continue
+                att = torch.stack([out.cross_attentions[l][0, h, -1].float() for l, h in self.heads]).mean(0)
+                sink = self.sink_frames if att.shape[0] > self.sink_frames else att.shape[0] // 2
+                most = int(att[sink:].argmax()) + sink
+                if use_stop and n_frames - (most + 1) < self.thr_frames:
+                    stopped = True  # not heard well enough to commit, but good enough to preview
+                    preview.append(tok)
+                    continue
+                toks.append(tok)
+                frames.append(most)
+            self.preview = tuple(preview) if use_stop else ()
+            return toks, frames
+
+        def preview_text(self):
+            if not self.preview:
+                return ""
+            base = self.text
+            full = self._join(list(self.committed) + list(self.preview))
+            return full[len(base):] if full.startswith(base) else ""
+
+        def reset(self):
+            super().reset()
+            self.preview = ()
+
+    return Previewing
+
+
+def level(block):
+    """Loudness of a block from 0 to 1 (-60 dBFS to -10 dBFS)."""
+    import numpy as np
+    rms = float(np.sqrt(np.mean(np.square(block)))) if len(block) else 0.0
+    db = 20 * np.log10(rms + 1e-9)
+    return round(min(1.0, max(0.0, (db + 60) / 50)), 3)
+
+
+class Session:
+    def __init__(self, sid, asr, source, path):
+        self.id, self.asr, self.source, self.path = sid, asr, source, path
+        self.chunks = queue.Queue()
+        self.stopping = threading.Event()   # finish: decode what is left
+        self.cancelled = threading.Event()  # drop everything
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def capture_mic(self):
+        import sounddevice as sd
+
+        def on_audio(indata, frames, time_info, status_flags):
+            self.chunks.put(indata[:, 0].copy())
+
+        with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK, callback=on_audio):
+            self.stopping.wait()
+            if not self.cancelled.is_set():
+                time.sleep(0.15)  # take the last block the driver is still holding
+
+    def capture_file(self):
+        import librosa
+        audio, _ = librosa.load(self.path, sr=SR, mono=True)
+        for i in range(0, len(audio), CHUNK):
+            if self.stopping.is_set():
+                return
+            self.chunks.put(audio[i:i + CHUNK])
+            time.sleep(CHUNK / SR)  # speaking speed
+
+    def run(self):
+        capture = self.capture_mic if self.source == "mic" else self.capture_file
+        error = []
+
+        def guarded():
+            try:
+                capture()
+            except Exception as exc:
+                error.append(exc)
+            finally:
+                self.chunks.put(None)
+
+        threading.Thread(target=guarded, daemon=True).start()
+        emit({"type": "started", "id": self.id})
+        shown_preview = ""
+        last_sound = time.monotonic()
+        try:
+            while True:
+                chunk = self.chunks.get()
+                if chunk is None or self.cancelled.is_set():
+                    break
+                loudness = level(chunk)
+                emit({"type": "level", "id": self.id, "value": loudness})
+                if loudness > 0.25:
+                    last_sound = time.monotonic()
+                elif self.source == "mic" and not self.stopping.is_set() and time.monotonic() - last_sound > IDLE_STOP_S:
+                    emit({"type": "notice", "id": self.id, "message": "Stopped after a minute of silence."})
+                    self.stopping.set()
+                updates = self.asr.push(chunk)
+                for u in updates:
+                    if u.new_text:
+                        emit({"type": "text", "id": self.id, "text": u.new_text})
+                if updates:
+                    preview = self.asr.preview_text()
+                    if preview != shown_preview:
+                        shown_preview = preview
+                        emit({"type": "preview", "id": self.id, "text": preview})
+            if error:
+                raise error[0]
+            if not self.cancelled.is_set():
+                last = self.asr.finish()
+                if last.new_text:
+                    emit({"type": "text", "id": self.id, "text": last.new_text})
+            if shown_preview:
+                emit({"type": "preview", "id": self.id, "text": ""})
+        except Exception as exc:
+            emit({"type": "error", "id": self.id, "message": f"{type(exc).__name__}: {exc}"})
+        finally:
+            self.asr.reset()
+            emit({"type": "stopped", "id": self.id})
+
+
+class Worker:
+    def __init__(self):
+        self.loaded = {}          # model -> transcriber, kept in GPU memory
+        self.loading = {}         # model -> threading.Event set when its load ends
+        self.queued = set()       # models a background loader will load
+        self.lock = threading.Lock()
+        self.session = None
+
+    def load(self, model):
+        """Load `model` once; concurrent callers wait for the same load."""
+        with self.lock:
+            if model in self.loaded:
+                return self.loaded[model]
+            done = self.loading.get(model)
+            owner = done is None
+            if owner:
+                done = self.loading[model] = threading.Event()
+        if not owner:
+            done.wait()
+            with self.lock:
+                if model in self.loaded:
+                    return self.loaded[model]
+            raise RuntimeError(f"The {model} model failed to load.")
+        try:
+            asr = preview_transcriber()(model, language="ko")
+            with self.lock:
+                self.loaded[model] = asr
+            emit({"type": "loaded", "model": model})
+            return asr
+        except Exception as exc:
+            emit({"type": "error", "message": f"Loading {model} failed: {type(exc).__name__}: {exc}"})
+            raise
+        finally:
+            with self.lock:
+                self.loading.pop(model, None)
+            done.set()
+
+    def warm(self, models):
+        """Load models in the background, in order, so the first one is ready soonest."""
+        with self.lock:
+            models = [m for m in models if m not in self.loaded and m not in self.queued]
+            self.queued.update(models)
+        if not models:
+            return
+
+        def run():
+            for m in models:
+                try:
+                    if model_cached(m):
+                        self.load(m)
+                except Exception:
+                    pass
+                finally:
+                    with self.lock:
+                        self.queued.discard(m)
+        threading.Thread(target=run, daemon=True).start()
+
+    def configure(self, asr, language, latency):
+        from transcribe2_streaming.core import FRAME_S, LATENCY
+        import numpy as np
+        if language in (None, "", "auto"):
+            language = None  # the model detects the language
+        asr.language = language
+        probe = asr.proc.apply_transcription_request([np.zeros(SR, dtype=np.float32)], language=[language])
+        asr.prompt = probe["decoder_input_ids"][0].tolist()
+        asr.threshold = LATENCY[latency]
+        asr.thr_frames = round(asr.threshold / FRAME_S)
+        asr.reset()
+        return asr
+
+    def busy(self):
+        return self.session is not None and self.session.thread.is_alive()
+
+    def pick(self, sid, model):
+        """The requested model if it is ready; Nano meanwhile if the requested one is still loading."""
+        with self.lock:
+            if model in self.loaded:
+                return self.loaded[model]
+            nano = self.loaded.get("nano")
+        if model != "nano" and model_cached("nano"):
+            # Nano loads in seconds; the bigger model keeps loading in the background for next time.
+            if nano is None:
+                emit({"type": "loading", "id": sid})
+                nano = self.load("nano")
+            self.warm([model])
+            emit({"type": "notice", "id": sid, "message": f"Using Nano until {model.upper()} has loaded."})
+            return nano
+        emit({"type": "loading", "id": sid})
+        return self.load(model)
+
+    def handle(self, msg):
+        cmd = msg.get("cmd")
+        if cmd == "status":
+            emit(status())
+        elif cmd == "warm":
+            self.warm(msg.get("models", ["nano"]))
+        elif cmd == "start":
+            sid = msg["id"]
+            if self.busy():
+                emit({"type": "error", "id": sid, "message": "Dictation is already running."})
+                emit({"type": "stopped", "id": sid})
+                return
+            model = msg.get("model", "nano")
+            if not model_cached(model):
+                emit({"type": "error", "id": sid,
+                      "message": f"The {model} model is not downloaded. Download it in the plugin settings."})
+                emit({"type": "stopped", "id": sid})
+                return
+            try:
+                asr = self.configure(self.pick(sid, model), msg.get("language", "auto"), msg.get("latency", "balanced"))
+            except Exception as exc:
+                emit({"type": "error", "id": sid, "message": f"{type(exc).__name__}: {exc}"})
+                emit({"type": "stopped", "id": sid})
+                return
+            self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"))
+            self.session.thread.start()
+        elif cmd in ("stop", "cancel"):
+            s = self.session
+            if s is not None and s.id == msg.get("id"):
+                if cmd == "cancel":
+                    s.cancelled.set()
+                s.stopping.set()
+        else:
+            emit({"type": "error", "message": f"Unknown command: {cmd}"})
+
+
+def download(model):
+    from huggingface_hub import snapshot_download
+    from transcribe2_streaming.core import MODELS
+    repo, rev = MODELS[model]
+    snapshot_download(repo, revision=rev)
+    print(json.dumps({"type": "downloaded", "model": model}), flush=True)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8")
+    if len(sys.argv) == 3 and sys.argv[1] == "--download":
+        download(sys.argv[2])
+        return
+    worker = Worker()
+    emit({"type": "ready"})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            worker.handle(json.loads(line))
+        except Exception as exc:
+            emit({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+    if worker.session is not None:
+        worker.session.cancelled.set()
+        worker.session.stopping.set()
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    main()

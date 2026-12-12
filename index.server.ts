@@ -1,0 +1,119 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { downloadModel, WorkerHost } from "./server/worker-host";
+import {
+  dictationSettings,
+  downloadSubscription,
+  listenSubscription,
+  statusRpc,
+  stopRpc,
+  warmRpc,
+} from "./shared/dictation";
+
+export default function contribute(server: PluginServerContext) {
+  const settings = server.registerSettings(dictationSettings);
+  const worker = new WorkerHost();
+
+  async function current() {
+    const state = await settings.read();
+    if (state.status !== "ready") throw new Error(`Invalid settings: ${state.error}`);
+    return state.values;
+  }
+
+  server.handle(statusRpc, async () => {
+    const { python } = await current();
+    const s = await worker.status(python);
+    if (!s.package) return { ok: false, message: String(s.message ?? "The speech worker is not available.") };
+    return {
+      ok: true,
+      python: `${s.python} (${s.executable})`,
+      cuda: Boolean(s.cuda),
+      gpu: (s.gpu as string | null) ?? null,
+      microphone: (s.microphone as string | null) ?? null,
+      models: s.models as Record<string, boolean>,
+    };
+  });
+
+  server.handle(stopRpc, ({ id }) => ({ ok: worker.stop(id) }));
+
+  const warm = async () => {
+    const { python, model } = await current();
+    worker.warm(python, model === "nano" ? ["nano"] : ["nano", model]);
+  };
+  server.handle(warmRpc, async () => {
+    await warm();
+    return { ok: true };
+  });
+  // A newly chosen model starts loading right away, not on the next press.
+  const stopWatching = settings.subscribe((state) => {
+    if (state.status === "ready" && worker.running) void warm().catch(() => undefined);
+  });
+
+  // The subscription stays open until the worker reports `stopped`, so the words decoded after
+  // the user presses stop still reach the composer. Releasing the subscription cancels instead.
+  server.handle(listenSubscription, async ({ id, path }, { push, signal }) => {
+    const { python, model, language, latency } = await current();
+    await new Promise<void>((resolve) => {
+      // Events leave in order, and the subscription closes only after the last one has left.
+      let sent: Promise<unknown> = Promise.resolve();
+      const send = (event: Parameters<typeof push>[0]) => {
+        sent = sent.then(() => push(event)).catch(() => undefined);
+      };
+      // Loudness is only worth showing when fresh: skip a level while the previous one is in flight.
+      let levelInFlight = false;
+      const sendLevel = (value: number) => {
+        if (levelInFlight) return;
+        levelInFlight = true;
+        send({ type: "level", value });
+        void sent.then(() => (levelInFlight = false));
+      };
+      const onAbort = () => {
+        worker.stop(id, true);
+        resolve();
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        worker.listen(
+          python,
+          { id, model, language, latency, source: path ? "file" : "mic", ...(path ? { path } : {}) },
+          (event) => {
+            if (event.type === "stopped") {
+              signal.removeEventListener("abort", onAbort);
+              void sent.then(() => resolve());
+            } else if (event.type === "text") {
+              send({ type: "text", text: String(event.text) });
+            } else if (event.type === "preview") {
+              send({ type: "preview", text: String(event.text) });
+            } else if (event.type === "level") {
+              sendLevel(Number(event.value));
+            } else if (event.type === "notice") {
+              send({ type: "notice", message: String(event.message) });
+            } else if (event.type === "error") {
+              send({ type: "error", message: String(event.message) });
+            } else if (event.type === "loading" || event.type === "started") {
+              send({ type: event.type });
+            }
+          },
+        );
+      } catch (err) {
+        signal.removeEventListener("abort", onAbort);
+        send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+        void sent.then(() => resolve());
+      }
+    });
+  });
+
+  server.handle(downloadSubscription, async ({ model }, { push, signal }) => {
+    const { python } = await current();
+    try {
+      await downloadModel(python, model, signal);
+      await push({ type: "done" });
+    } catch (err) {
+      await push({ type: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  return () => {
+    stopWatching();
+    worker.dispose();
+  };
+}

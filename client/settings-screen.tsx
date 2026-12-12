@@ -1,0 +1,149 @@
+import { useRpc, useSettings, useSubscription, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import {
+  SettingsAction,
+  SettingsCard,
+  SettingsInput,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelect,
+} from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { useRef, useState, useSyncExternalStore } from "react";
+import { Text } from "react-native";
+import { dictationSettings, downloadSubscription, LANGUAGES, statusRpc } from "../shared/dictation";
+import type { DictationController } from "./controller";
+import { LivePanel } from "./live-panel";
+
+const MODEL_OPTIONS = [
+  { value: "nano", label: "Nano (0.9 GB download, faster)" },
+  { value: "2b", label: "2B (4.3 GB download, more accurate, needs a GPU)" },
+];
+const LATENCY_OPTIONS = [
+  { value: "low", label: "Low: words appear sooner" },
+  { value: "balanced", label: "Balanced" },
+  { value: "accurate", label: "Accurate: waits longer, fewer errors" },
+];
+
+function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void }) {
+  const [message, setMessage] = useState<string | null>(null);
+  useSubscription(downloadSubscription, { model }, (event) => {
+    setMessage(event.type === "done" ? "Downloaded." : event.message);
+    onDone();
+  });
+  return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
+}
+
+export function createSettingsScreen(controller: DictationController) {
+  return function SettingsScreen({ theme }: PluginSurfaceProps) {
+    const settings = useSettings(dictationSettings);
+    const getStatus = useRpc(statusRpc);
+    const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
+    const pythonInput = useRef<{ getText(): string } | null>(null);
+    const [downloading, setDownloading] = useState<"nano" | "2b" | null>(null);
+    const [preview, setPreview] = useState("");
+    const previewRef = useRef("");
+    const live = useSyncExternalStore(controller.subscribe, controller.getState);
+    const phase = live.phase;
+    const owner = useRef({}).current;
+    const [previewError, setPreviewError] = useState<string | null>(null);
+
+    if (settings.status !== "ready") {
+      return <Text style={{ color: theme.colors.foreground }}>{settings.status === "loading" ? "Loading…" : "error" in settings ? settings.error : ""}</Text>;
+    }
+    const values = settings.values;
+    const save = (patch: Partial<typeof values>) => settings.save({ ...values, ...patch }, settings.revision);
+    const s = status.data;
+    const cached = s?.models?.[values.model] === true;
+
+    const sink = {
+      get prompt() {
+        return previewRef.current;
+      },
+      insertText(text: string) {
+        previewRef.current += text;
+        setPreview(previewRef.current);
+      },
+    };
+
+    return (
+      <>
+        <SettingsSection title="Speech model">
+          <SettingsCard>
+            <SettingsSelect label="Model" value={values.model} options={MODEL_OPTIONS} onValueChange={(model) => void save({ model: model as "nano" | "2b" })} />
+            <SettingsSelect label="Language" value={values.language} options={LANGUAGES.map((l) => ({ ...l }))} onValueChange={(language) => void save({ language })} />
+            <SettingsSelect label="Latency" value={values.latency} options={LATENCY_OPTIONS} onValueChange={(latency) => void save({ latency: latency as typeof values.latency })} />
+            {downloading ? (
+              <Download model={downloading} onDone={() => { setDownloading(null); void status.refetch(); }} />
+            ) : (
+              <SettingsAction
+                label={cached ? "Model files are on this computer" : "Model files are not downloaded"}
+                hint={cached ? undefined : "Downloads the pinned model revision from Hugging Face (CohereLabs, Apache-2.0) into the Hugging Face cache. Nothing downloads until you press this."}
+                actionLabel={cached ? "Downloaded" : "Download"}
+                disabled={cached || !s?.ok}
+                onPress={() => setDownloading(values.model)}
+              />
+            )}
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title="Python">
+          <SettingsCard>
+            <SettingsInput
+              ref={pythonInput as never}
+              label="Python executable"
+              hint="A Python 3.11+ environment with transcribe2-streaming and sounddevice installed. See the README."
+              initialValue={values.python}
+              placeholder="python"
+              onChangeText={() => undefined}
+            />
+            <SettingsAction
+              label="Save and check"
+              actionLabel="Check"
+              onPress={async () => {
+                const python = pythonInput.current?.getText().trim() || "python";
+                if (python !== values.python) await save({ python });
+                await status.refetch();
+              }}
+            />
+            <SettingsRow
+              label="Status"
+              hint={
+                status.isFetching
+                  ? "Checking…"
+                  : !s
+                    ? String(status.error ?? "")
+                    : !s.ok
+                      ? s.message
+                      : `Python ${s.python}\n${s.cuda ? `GPU: ${s.gpu}` : "No CUDA GPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}`
+              }
+              error={s && !s.ok ? "Not ready" : undefined}
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title="Try it">
+          <SettingsCard>
+            <SettingsAction
+              label={phase === "idle" ? "Speak into this computer's microphone" : phase === "listening" ? "Listening" : "Working…"}
+              actionLabel={phase === "idle" ? "Start" : "Stop"}
+              disabled={phase === "loading" || phase === "finishing" || !cached}
+              onPress={async () => {
+                setPreviewError(null);
+                if (phase !== "idle") return controller.stop();
+                previewRef.current = "";
+                setPreview("");
+                try {
+                  await controller.start(sink, owner);
+                } catch (error) {
+                  setPreviewError(error instanceof Error ? error.message : String(error));
+                }
+              }}
+            />
+            <SettingsRow label="Transcript" hint={preview || "Text appears here while you speak."} error={previewError ?? undefined} />
+            {phase !== "idle" && controller.isOwner(owner) ? <LivePanel state={live} theme={theme} showText={false} /> : null}
+          </SettingsCard>
+        </SettingsSection>
+      </>
+    );
+  };
+}

@@ -1,0 +1,160 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
+import { WORKER_SOURCE } from "./worker-source";
+
+export type WorkerEvent = { type: string; id?: string; [key: string]: unknown };
+
+function workerPath(): string {
+  const dir = join(homedir(), ".cache", "paseo-transcribe2-dictation");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "worker.py");
+  writeFileSync(file, WORKER_SOURCE, "utf8");
+  return file;
+}
+
+function pythonEnv(offline: boolean): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    PYTHONIOENCODING: "utf-8",
+    PYTHONUNBUFFERED: "1",
+    // The worker never downloads a model by itself; only the settings action does.
+    ...(offline ? { HF_HUB_OFFLINE: "1" } : {}),
+  };
+}
+
+/** One long-lived Python process, so a model loads into GPU memory once. */
+export class WorkerHost {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private python = "";
+  private stderrTail: string[] = [];
+  private sessions = new Map<string, (event: WorkerEvent) => void>();
+  private statusWaiters: ((event: WorkerEvent) => void)[] = [];
+
+  private start(python: string): ChildProcessWithoutNullStreams {
+    if (this.child && this.python === python) return this.child;
+    // A different Python replaces the worker: answer whatever the old one still owed.
+    this.failPending("The speech worker restarted with a different Python.");
+    this.dispose();
+    const child = spawnProcess(python, ["-u", workerPath()], {
+      stdio: "pipe",
+      env: pythonEnv(true),
+      shell: false,
+    });
+    this.child = child;
+    this.python = python;
+    this.stderrTail = [];
+    createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      this.stderrTail.push(line);
+      if (this.stderrTail.length > 20) this.stderrTail.shift();
+    });
+    const fail = (message: string) => {
+      if (this.child !== child) return;
+      this.child = null;
+      const detail = this.stderrTail.filter((l) => l.trim()).slice(-3).join("\n");
+      this.failPending(detail ? `${message}\n${detail}` : message);
+    };
+    child.on("error", (err) => fail(`Could not start ${python}: ${err.message}`));
+    child.on("exit", (code) => fail(`The speech worker exited (code ${code}).`));
+    return child;
+  }
+
+  private failPending(message: string) {
+    for (const deliver of [...this.sessions.values()]) {
+      deliver({ type: "error", message });
+      deliver({ type: "stopped" });
+    }
+    this.sessions.clear();
+    for (const resolve of this.statusWaiters.splice(0)) resolve({ type: "status", package: false, message });
+  }
+
+  private onLine(line: string) {
+    let event: WorkerEvent;
+    try {
+      event = JSON.parse(line) as WorkerEvent;
+    } catch {
+      return; // a library printed to stdout
+    }
+    if (event.type === "status") {
+      this.statusWaiters.shift()?.(event);
+      return;
+    }
+    if (event.id) this.sessions.get(event.id)?.(event);
+  }
+
+  private send(python: string, command: Record<string, unknown>) {
+    this.start(python).stdin.write(JSON.stringify(command) + "\n");
+  }
+
+  status(python: string): Promise<WorkerEvent> {
+    return new Promise((resolve) => {
+      try {
+        const child = this.start(python); // may replace the worker, so wait to queue until after
+        this.statusWaiters.push(resolve);
+        child.stdin.write(JSON.stringify({ cmd: "status" }) + "\n");
+      } catch (err) {
+        resolve({ type: "status", package: false, message: String(err) });
+      }
+    });
+  }
+
+  /** Starts a session; `onEvent` receives its events until `stopped`. */
+  listen(python: string, command: Record<string, unknown> & { id: string }, onEvent: (event: WorkerEvent) => void) {
+    if (this.sessions.size > 0) throw new Error("Dictation is already running.");
+    const child = this.start(python); // may replace the worker, so register the session after
+    this.sessions.set(command.id, (event) => {
+      if (event.type === "stopped") this.sessions.delete(command.id);
+      onEvent(event);
+    });
+    child.stdin.write(JSON.stringify({ cmd: "start", ...command }) + "\n");
+  }
+
+  get running(): boolean {
+    return this.child !== null;
+  }
+
+  /** Loads models in the background, in order. */
+  warm(python: string, models: string[]) {
+    this.send(python, { cmd: "warm", models });
+  }
+
+  stop(id: string, cancel = false): boolean {
+    if (!this.child || !this.sessions.has(id)) return false;
+    this.child.stdin.write(JSON.stringify({ cmd: cancel ? "cancel" : "stop", id }) + "\n");
+    return true;
+  }
+
+  dispose() {
+    const child = this.child;
+    this.child = null;
+    if (child) void terminateProcess(child);
+  }
+}
+
+/** Downloads a model into the Hugging Face cache in its own process. */
+export function downloadModel(python: string, model: string, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawnProcess(python, ["-u", workerPath(), "--download", model], {
+      stdio: "pipe",
+      env: pythonEnv(false),
+      shell: false,
+    });
+    const tail: string[] = [];
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      tail.push(line);
+      if (tail.length > 5) tail.shift();
+    });
+    const onAbort = () => void terminateProcess(child);
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.on("error", (err) => reject(new Error(`Could not start ${python}: ${err.message}`)));
+    child.on("exit", (code) => {
+      signal.removeEventListener("abort", onAbort);
+      if (code === 0) resolve();
+      else reject(new Error(tail.filter((l) => l.trim()).slice(-2).join("\n") || `Download failed (code ${code}).`));
+    });
+  });
+}

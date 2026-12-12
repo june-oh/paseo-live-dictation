@@ -7,6 +7,18 @@ export type Phase = "idle" | "loading" | "listening" | "finishing";
 export interface TextSink {
   readonly prompt: string;
   insertText(text: string): void;
+  /** Replaces the whole prompt. With it, dictated text stays where it started even if the cursor moves. */
+  setPrompt?(text: string): void;
+}
+
+/** Where `next` differs from `prev`: the changed range in `prev` and how much longer `next` is. */
+function changedRange(prev: string, next: string) {
+  let start = 0;
+  const max = Math.min(prev.length, next.length);
+  while (start < max && prev[start] === next[start]) start++;
+  let tail = 0;
+  while (tail < max - start && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  return { start, end: prev.length - tail, delta: next.length - prev.length };
 }
 
 export interface DictationState {
@@ -43,6 +55,17 @@ export class DictationController {
   private id: string | null = null;
   private owner: object | null = null;
   private sawPrompt = false;
+  /**
+   * Dictated text is anchored: after the first piece goes in at the cursor, later pieces are
+   * placed right after the earlier ones with setPrompt, so clicking elsewhere does not move them.
+   * `expected` is the prompt as this controller last wrote or saw it; `written` holds prompts it
+   * wrote that the composer may still report late.
+   */
+  private anchor: number | null = null;
+  private expected: string | null = null;
+  private written = new Set<string>();
+  private queued: string[] = [];
+  private sink: TextSink | null = null;
   private listeners = new Set<() => void>();
   private warmed = false;
 
@@ -80,7 +103,53 @@ export class DictationController {
   observePrompt(owner: object, prompt: string) {
     if (this.owner !== owner || this.state.phase === "idle") return;
     if (prompt.trim()) this.sawPrompt = true;
-    else if (this.sawPrompt) this.cancel();
+    else if (this.sawPrompt) return this.cancel();
+    this.follow(prompt);
+  }
+
+  /** Keeps the anchor on the dictated text when the prompt changes. */
+  private follow(prompt: string) {
+    if (this.expected === null || prompt === this.expected) return;
+    if (this.anchor === null) {
+      // The first piece went in with insertText; find where it landed.
+      const { start, delta } = changedRange(this.expected, prompt);
+      this.anchor = start + delta;
+      this.expected = prompt;
+      const rest = this.queued.join("");
+      this.queued = [];
+      if (rest) this.place(rest);
+      return;
+    }
+    if (this.written.has(prompt)) return; // an older prompt of ours, reported late
+    // The user edited the prompt while speaking: move the anchor with the text before it.
+    const { start, end, delta } = changedRange(this.expected, prompt);
+    if (end <= this.anchor) this.anchor += delta;
+    else if (start < this.anchor) this.anchor = Math.max(start, Math.min(prompt.length, this.anchor + delta));
+    this.anchor = Math.min(this.anchor, prompt.length);
+    this.expected = prompt;
+  }
+
+  /** Inserts dictated text at the anchor, or at the cursor before the anchor is known. */
+  private place(text: string) {
+    const sink = this.sink;
+    if (!sink) return;
+    if (!sink.setPrompt) return sink.insertText(text);
+    if (this.expected === null) {
+      // First piece: at the cursor, where the user chose to start.
+      this.expected = sink.prompt;
+      sink.insertText(text);
+      return;
+    }
+    if (this.anchor === null) {
+      this.queued.push(text);
+      return;
+    }
+    const next = this.expected.slice(0, this.anchor) + text + this.expected.slice(this.anchor);
+    this.anchor += text.length;
+    this.expected = next;
+    this.written.add(next);
+    if (this.written.size > 50) this.written.delete(this.written.values().next().value as string);
+    sink.setPrompt(next);
   }
 
   /** Resolves when the microphone is live; rejects with the reason it could not start. */
@@ -90,6 +159,11 @@ export class DictationController {
     this.id = id;
     this.owner = owner;
     this.sawPrompt = Boolean(sink.prompt.trim());
+    this.sink = sink;
+    this.anchor = null;
+    this.expected = null;
+    this.written.clear();
+    this.queued = [];
     this.update({ ...IDLE, phase: "loading" });
     let first = true;
     return new Promise<void>((resolve, reject) => {
@@ -104,6 +178,11 @@ export class DictationController {
         if (this.id !== id) return;
         this.id = null;
         this.owner = null;
+        // Words still waiting for the anchor go in at the cursor rather than being lost.
+        if (this.queued.length && this.sink) this.sink.insertText(this.queued.join(""));
+        this.queued = [];
+        this.sink = null;
+        this.expected = null;
         this.update({ ...IDLE, error: error?.message ?? this.state.error });
         done(error ?? new Error("Dictation stopped before the microphone opened."));
       };
@@ -132,7 +211,7 @@ export class DictationController {
                 if (!before) text = text.replace(/^\s+/, "");
                 first = false;
               }
-              sink.insertText(text);
+              this.place(text);
               this.update({ committed: this.state.committed + text });
               break;
             }

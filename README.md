@@ -1,58 +1,87 @@
-# Transcribe 2 dictation for Paseo
+<p align="center"><img src="assets/icon.png" width="96" alt="Live Dictation icon: five sound bars and an orange text caret"></p>
 
-A [Paseo](https://paseo.sh) plugin that adds a microphone button to the composer. Speech is transcribed live on your own computer by [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming) (Cohere Transcribe 2, no fine-tuning), and each word is inserted into the prompt as soon as it is final.
+<h1 align="center">Live Dictation for Paseo</h1>
+
+<p align="center"><b>Talk to your agent. The words land in the prompt while you are still speaking.</b></p>
+
+Live Dictation is a [Paseo](https://paseo.sh) plugin. Press its button in the composer and speak. Each word goes into the prompt as soon as it is final, so you can read along and stop when the prompt says what you meant. Recognition runs on your own GPU with [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), made streaming by [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming). Audio never leaves your computer.
+
+## Why not Paseo's built-in dictation
+
+Paseo's built-in dictation shows only a waveform while you speak. You see the text after you finish.
+
+Its local recognizer is Parakeet. The default model is English only, and the multilingual one covers 25 European languages. For Korean, Japanese, Chinese or Arabic, its local choice is whisper-base.
+
+Live Dictation uses Transcribe 2 instead, which covers 14 languages including those four. On FLEURS with the 2B model, transcribe2-streaming measured 2.14% CER in Korean at 0.26 s delay and 7.02% WER in English at 0.69 s. Its settings were chosen on Korean and used unchanged for English. The [results page](https://june-oh.github.io/transcribe2-streaming/) has the method and the comparisons.
+
+## What you see
+
+- **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start and press it again to stop.
+- **The listening row.** While the microphone is open, a row above the composer shows a live waveform, the state (Starting, Listening, Finishing) and the model in use. The words themselves go into the prompt, not into this row.
+- **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.
+- **Sending stops it.** When you send the message, the microphone closes. Press the button again for the next prompt.
+
+If Nano mishears you, switch to 2B. It makes fewer mistakes, especially when you mix languages, and needs about 5 GB of GPU memory.
+
+## How it works
+
+1. The first press starts one Python worker on the Paseo daemon's computer. Nano loads first, in a few seconds, so you can talk right away. If you chose 2B, it loads in the background, and the next dictation uses it.
+2. The worker records the microphone in 0.1 s blocks and feeds them to transcribe2-streaming. Every 0.5 s it decodes the audio so far. The worker commits a word only after the model has moved past it, so text in the prompt never changes.
+3. The plugin sends each committed piece to the app and inserts it at the cursor.
+4. Pressing the button again decodes the last words and inserts them before the microphone closes. After a minute of silence the worker stops by itself.
+
+The worker runs with `HF_HUB_OFFLINE=1`. The plugin downloads model files only when you press Download in the settings.
 
 ## Requirements
 
-- The Paseo daemon runs on the computer with the microphone.
-- Python 3.11+ with the speech packages. A CUDA GPU is strongly recommended.
+- The Paseo daemon runs on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
+- Python 3.11 or newer with `transcribe2-streaming` and `sounddevice`. Use a CUDA GPU if you can.
 
 ```bash
 python -m venv t2env
 t2env/bin/pip install transcribe2-streaming sounddevice   # Windows: t2env\Scripts\pip
 ```
 
-Install a CUDA build of PyTorch first if pip picks a CPU build (see pytorch.org).
+If pip installs a CPU build of PyTorch, install a CUDA build first (see pytorch.org).
 
 ## Install
 
-From GitHub:
-
 ```bash
-paseo plugin add git:june-oh/paseo-transcribe2
+paseo plugin add git:june-oh/paseo-live-dictation
 ```
 
-Once the plugin is approved in the Paseo registry, `paseo plugin add june-oh/<slug>` works too.
-
-Then open Settings → Plugins → Transcribe 2 dictation:
+Then open Settings → Plugins → Live Dictation:
 
 1. Enter the Python executable, for example `C:\t2env\Scripts\python.exe`, and press Check.
-2. Choose the model, language and latency.
-3. Press Download. This is the only step that downloads model files.
-4. Use Try it to check the microphone.
+2. Choose the model, language and latency. Language can stay on Detect automatically.
+3. Press Download. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
+4. Use Try it to check the microphone without touching a prompt.
 
-## How it works
+## Settings
 
-- `index.server.ts` keeps one Python worker (`worker/worker.py`) alive so the model loads once.
-  They talk in JSON lines over stdin and stdout.
-- The composer button opens a subscription. The worker records the microphone in 0.1 s blocks,
-  and every newly committed piece of text is pushed to the app and inserted at the cursor.
-- Pressing the button again sends `stop`. The worker decodes the rest of the utterance and
-  sends the last words before the subscription closes.
-- The worker always runs with `HF_HUB_OFFLINE=1`. Only the settings button downloads models.
+| Setting | Choices |
+|---|---|
+| Model | Nano · Fast, or 2B · Accurate |
+| Language | Detect automatically, or one of English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic |
+| Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
 
-`server/worker-source.ts` is generated from `worker/worker.py` by `npm run embed-worker`,
-because Paseo bundles server code and cannot read files beside it.
+## Limits
+
+- One dictation at a time per daemon.
+- Automatic language detection decides from the first words. If the first words come out in the wrong language, pick the language in the settings.
+- The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.
 
 ## Development
 
 ```bash
 npm install
-npm run embed-worker
+npm run embed-worker   # writes server/worker-source.ts from worker/worker.py
 npm run typecheck
 paseo plugin add /path/to/this/folder
-paseo plugin logs transcribe2-dictation
+paseo plugin logs live-dictation
 ```
+
+Paseo bundles the server code and cannot read files beside it. So the plugin embeds `worker/worker.py` as a string and writes it to a cache folder at run time.
 
 ## License
 

@@ -2,6 +2,7 @@
   "id": "live-dictation",
   "name": "Live Dictation",
   "description": "Words appear in the composer while you speak, with Cohere Transcribe 2 running on your own GPU.",
+  "icon": "assets/icon.png",
   "media": [],
   "requirements": {
     "paseo": ">=0.20.2"

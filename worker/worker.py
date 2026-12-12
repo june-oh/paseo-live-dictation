@@ -1,4 +1,4 @@
-"""Speech worker for the Transcribe 2 dictation plugin.
+"""Speech worker for the Live Dictation Paseo plugin.
 
 The plugin server starts this file once and keeps it running, so a model loads only once. It speaks
 JSON lines: one command per line on stdin, one event per line on stdout.

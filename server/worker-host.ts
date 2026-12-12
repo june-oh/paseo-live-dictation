@@ -9,7 +9,7 @@ import { WORKER_SOURCE } from "./worker-source";
 export type WorkerEvent = { type: string; id?: string; [key: string]: unknown };
 
 function workerPath(): string {
-  const dir = join(homedir(), ".cache", "paseo-transcribe2-dictation");
+  const dir = join(homedir(), ".cache", "paseo-live-dictation");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "worker.py");
   writeFileSync(file, WORKER_SOURCE, "utf8");

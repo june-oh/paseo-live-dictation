@@ -60,7 +60,7 @@ export function LivePanel({
   return (
     <View
       accessibilityRole="summary"
-      accessibilityLabel={`Transcribe 2 ${statusText(state).toLowerCase()}${model ? `, ${model}` : ""}`}
+      accessibilityLabel={`Live Dictation ${statusText(state).toLowerCase()}${model ? `, ${model}` : ""}`}
       style={{
         flexDirection: "row",
         alignItems: "center",

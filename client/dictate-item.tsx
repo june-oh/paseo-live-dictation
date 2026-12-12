@@ -4,10 +4,10 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { DictationController, Phase } from "./controller";
 
 const TITLES: Record<Phase, string> = {
-  idle: "Transcribe 2: live dictation",
-  loading: "Transcribe 2: loading the model",
-  listening: "Transcribe 2: listening (press to stop)",
-  finishing: "Transcribe 2: finishing the last words",
+  idle: "Live Dictation",
+  loading: "Live Dictation: loading the model",
+  listening: "Live Dictation: listening (press to stop)",
+  finishing: "Live Dictation: finishing the last words",
 };
 
 // A waveform, not a microphone, so it is not mistaken for Paseo's own dictation button.
@@ -39,7 +39,7 @@ export function createDictateItem(controller: DictationController) {
     const mine = state.phase === "idle" || controller.isOwner(owner);
     return (
       <Toggle
-        title={mine ? TITLES[state.phase] : "Transcribe 2: dictating in another composer"}
+        title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}
         icon={mine ? ICONS[state.phase] : "AudioLines"}
         value={state.phase !== "idle" && mine}
         disabled={!mine || state.phase === "loading" || state.phase === "finishing"}

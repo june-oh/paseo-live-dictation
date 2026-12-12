@@ -13,7 +13,7 @@ export default function contribute(client: PluginClientContext) {
     client.addComposerItem({ id: "dictate", Component: createDictateItem(controller) }),
     client.addSettingsScreen({
       id: "settings",
-      title: "Transcribe 2 dictation",
+      title: "Live Dictation",
       icon: "AudioLines",
       Component: createSettingsScreen(controller),
     }),
@@ -34,7 +34,7 @@ export default function contribute(client: PluginClientContext) {
       />
     );
   }
-  cleanups.push(client.addComposerPillItem({ id: "live", title: "Transcribe 2 dictation", Component: LivePill }));
+  cleanups.push(client.addComposerPillItem({ id: "live", title: "Live Dictation", Component: LivePill }));
 
   return () => {
     controller.cancel();

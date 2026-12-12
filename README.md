@@ -37,11 +37,17 @@ If Nano mishears you, switch to 2B · Accurate. It makes fewer mistakes, especia
 
 ### Why not Paseo's built-in dictation
 
+I wrote this plugin because Paseo's built-in dictation did not work well for me. Some of what I said never reached the prompt, and I could not check the words until I stopped talking. Live Dictation puts each word in the prompt as soon as it is final, so you can catch a mistake while you are still speaking.
+
 Paseo's built-in dictation shows only a waveform while you speak. You see the text after you finish.
 
 Its local recognizer is Parakeet. The default model is English only, and the multilingual one covers 25 European languages. For Korean, Japanese, Chinese or Arabic, its local choice is whisper-base.
 
 Live Dictation uses Transcribe 2 instead, which covers 14 languages including those four. On FLEURS with the 2B model, transcribe2-streaming measured 2.14% CER in Korean at 0.26 s delay and 7.02% WER in English at 0.69 s. Its settings were chosen on Korean and used unchanged for English. The [results page](https://june-oh.github.io/transcribe2-streaming/) has the method and the comparisons.
+
+### What comes next
+
+Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I plan to open a pull request to Paseo so that its own dictation, including the iOS and Android apps, can use it. The plugin cannot reach the phone apps today, because it records the microphone of the daemon's computer.
 
 ### What you see
 

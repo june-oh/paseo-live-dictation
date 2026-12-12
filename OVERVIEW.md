@@ -1,5 +1,9 @@
 Live Dictation adds a button to the Paseo composer. While you speak, each word goes into the prompt as soon as it is final. Recognition runs on your own computer with Cohere Transcribe 2, which covers 14 languages. English and Korean are tested, and the model also covers Japanese, Chinese, Arabic and others.
 
+## Why
+
+Paseo's built-in dictation shows the text only after you stop talking, and in my use some words never reached the prompt. Here you see each word while you speak, so you can fix a mistake right away. Transcribe 2 also covers Korean, Japanese, Chinese and Arabic, where Paseo's local dictation offers only whisper-base.
+
 ## How it works
 
 The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted.
@@ -37,3 +41,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 - The microphone closes by itself after a minute of silence.
 - Plugins cannot lock the prompt box. You can type while dictating, and the dictated words stay where they started.
 - The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.
+
+## What comes next
+
+Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I plan to open a pull request to Paseo so that its own dictation, including the iOS and Android apps, can use it.

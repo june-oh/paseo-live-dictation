@@ -6,6 +6,8 @@
     "paseo-plugin.json",
     "OVERVIEW.md",
     "assets/icon.png",
+    "assets/demo.gif",
+    "assets/screenshot.png",
     "OVERVIEW.*.md",
     "index.client.ts",
     "index.client.tsx",

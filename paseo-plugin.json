@@ -3,7 +3,10 @@
   "name": "Live Dictation",
   "description": "Words appear in the composer while you speak, with Cohere Transcribe 2 running on your own GPU.",
   "icon": "assets/icon.png",
-  "media": [],
+  "media": [
+    "https://raw.githubusercontent.com/june-oh/paseo-live-dictation/main/assets/screenshot.png",
+    "https://raw.githubusercontent.com/june-oh/paseo-live-dictation/main/assets/demo.gif"
+  ],
   "requirements": {
     "paseo": ">=0.20.2"
   }

@@ -30,6 +30,7 @@ export default function contribute(client: PluginClientContext) {
         theme={theme}
         chosenModel={chosen.status === "ready" ? chosen.values.model : null}
         onStop={() => void controller.stop()}
+        onCancel={() => controller.cancel()}
         onPickModel={() => openPopover(ModelPicker)}
       />
     );

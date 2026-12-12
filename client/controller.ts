@@ -189,7 +189,10 @@ export class DictationController {
         this.sink = null;
         this.expected = null;
         this.update({ ...IDLE, error: error?.message ?? this.state.error });
-        done(error ?? new Error("Dictation stopped before the microphone opened."));
+        // A cancel the user chose is not an error, even before the microphone opened.
+        const chose = this.userCancelled;
+        this.userCancelled = false;
+        done(error ?? (chose ? undefined : new Error("Dictation stopped before the microphone opened.")));
       };
       const handle = this.client.subscribe(
         listenSubscription,
@@ -248,6 +251,7 @@ export class DictationController {
   }
 
   private release: (() => void) | null = null;
+  private userCancelled = false;
 
   /** Stops listening; the last words still arrive before the subscription closes. */
   async stop(): Promise<void> {
@@ -259,6 +263,7 @@ export class DictationController {
 
   /** Stops at once and drops words not inserted yet (the daemon cancels on release). */
   cancel() {
+    this.userCancelled = this.release !== null;
     const release = this.release;
     this.release = null;
     release?.();

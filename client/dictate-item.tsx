@@ -6,7 +6,7 @@ import type { DictationController, Phase } from "./controller";
 
 const TITLES: Record<Phase, string> = {
   idle: "Live Dictation",
-  loading: "Live Dictation: loading the model",
+  loading: "Live Dictation: loading the model (press to cancel)",
   listening: "Live Dictation: listening (press to stop)",
   finishing: "Live Dictation: finishing the last words",
 };
@@ -75,8 +75,14 @@ export function createDictateItem(controller: DictationController) {
         title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}
         icon={recording ? RecordingIcon : mine ? ICONS[state.phase] : "AudioLines"}
         value={false}
-        disabled={!mine || state.phase === "loading" || state.phase === "finishing"}
-        onValueChange={() => (state.phase === "idle" ? controller.start(composer, owner) : controller.stop())}
+        disabled={!mine || state.phase === "finishing"}
+        onValueChange={() =>
+          state.phase === "idle"
+            ? controller.start(composer, owner)
+            : state.phase === "loading"
+              ? controller.cancel()
+              : controller.stop()
+        }
       />
     );
   };

@@ -1,5 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Pressable, Text, View } from "react-native";
 import { MODEL_LABELS } from "../shared/dictation";
 import type { DictationState } from "./controller";
 
@@ -36,8 +37,37 @@ function memoryLabel(state: DictationState): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** A dot that pulses while the model loads, so a long first start does not look frozen. */
+function PulsingDot({ color }: { color: string }) {
+  const opacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 0.2, duration: 600, useNativeDriver: false }),
+        Animated.timing(opacity, { toValue: 1, duration: 600, useNativeDriver: false }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [opacity]);
+  return <Animated.View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color, opacity }} />;
+}
+
+/** Seconds since the row appeared in the loading phase. */
+function useLoadingSeconds(loading: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!loading) return;
+    const started = Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [loading]);
+  return seconds;
+}
+
 function statusText(state: DictationState): string {
-  if (state.phase === "loading") return "Starting…";
+  if (state.phase === "loading") return "Loading";
   if (state.phase === "finishing") return "Finishing";
   return "Listening";
 }
@@ -51,12 +81,15 @@ export function LivePanel({
   state,
   theme,
   onStop,
+  onCancel,
   onPickModel,
   chosenModel,
 }: {
   state: DictationState;
   theme: PluginTheme;
   onStop?: () => void;
+  /** Gives up while the model is still loading. */
+  onCancel?: () => void;
   onPickModel?: () => void;
   /** The model in settings; differs from the listening one until the next dictation. */
   chosenModel?: string | null;
@@ -70,6 +103,55 @@ export function LivePanel({
     ? `${model}${memory ? ` · ${memory}` : ""}${next ? ` → ${next} next time` : state.notice ? ` · ${state.notice}` : ""}`
     : null;
   const listening = state.phase === "listening";
+  const loading = state.phase === "loading";
+  const seconds = useLoadingSeconds(loading);
+  const loadingName = name(chosenModel ?? "nano");
+  if (loading) {
+    return (
+      <View
+        accessibilityRole="summary"
+        accessibilityLabel={`Live Dictation is loading ${loadingName}`}
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          height: 28,
+          paddingLeft: 10,
+          paddingRight: onCancel ? 3 : 10,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: c.border,
+          backgroundColor: c.surface1,
+        }}
+      >
+        <PulsingDot color={c.statusWarning} />
+        <Text style={{ fontSize: 12, color: c.foreground }}>
+          Loading {loadingName}…{seconds > 0 ? ` ${seconds} s` : ""}
+        </Text>
+        <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
+          {seconds >= 15 ? "First start can take a while" : "You can talk when it turns red"}
+        </Text>
+        {onCancel ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cancel dictation"
+            onPress={onCancel}
+            style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+              height: 22,
+              justifyContent: "center",
+              paddingHorizontal: 9,
+              borderRadius: 11,
+              backgroundColor: pressed || hovered ? c.surface2 : "transparent",
+              borderWidth: 1,
+              borderColor: c.border,
+            })}
+          >
+            <Text style={{ fontSize: 12, color: c.foreground }}>Cancel</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <View
       accessibilityRole="summary"

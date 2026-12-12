@@ -9,13 +9,13 @@
 Live Dictation is a [Paseo](https://paseo.sh) plugin. Press its button in the composer and speak. Each word goes into the prompt as soon as it is final, so you can read along and send when the prompt says what you meant.
 
 - **Words appear while you speak.** Paseo's built-in dictation shows only a waveform until you finish.
-- **Runs on your own GPU.** [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), made streaming by [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming). Audio never leaves your computer.
+- **Runs on your own computer.** A GPU is fastest, and a CPU works too. [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), made streaming by [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming). Audio never leaves your computer.
 - **14 languages, detected automatically.** Korean, Japanese, Chinese and Arabic included.
 - **Your words stay in place.** Click elsewhere or edit the prompt while you talk, and the next words still follow the earlier ones.
 
 ## Quick start
 
-You need Python 3.11 or newer, preferably with a CUDA GPU.
+You need Python 3.11 or newer. A CUDA GPU is fastest. Without one, the plugin runs Nano on the CPU.
 
 ```bash
 python -m venv t2env
@@ -52,6 +52,22 @@ Live Dictation uses Transcribe 2 instead, which covers 14 languages including th
 - **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.
 - **Stop or send.** Press Stop to insert the last words and close the microphone. Sending the message also closes it, but drops words that are not in the prompt yet.
 
+### Speed on a GPU and on a CPU
+
+Nano on an RTX 4090, and the same model on that machine's CPU, dictating one 11 s English sentence:
+
+| | First words | Last word | How the text arrives |
+|---|---|---|---|
+| GPU, Nano | 3.4 s | 10.5 s | a word or two every 0.5 s |
+| CPU, Nano | 3.8 s | 11.9 s | a phrase every 1.5 s, about 1 to 1.5 s behind the GPU |
+| CPU, 2B | 6.0 s | 23.7 s | falls further behind the longer you speak |
+
+All three typed the same sentence. On 20 Korean and 20 English FLEURS sentences, Nano scored the same on both: 5.5% CER in Korean, and 7.7% WER in English on the GPU against 7.2% on the CPU.
+
+On the CPU, one decoding step takes 0.7 to 0.9 s, longer than the GPU's 0.5 s step. So the worker decodes every 1.5 s there, which keeps up with speech. A Mac would also run on the CPU, because the plugin does not use Apple's GPU (MPS) yet. Nobody has tested the plugin on a Mac so far. A CPU slower than this desktop's can fall behind.
+
+Use Nano on a CPU. Set **Run on** to CPU to keep a small GPU free.
+
 ### The first press, and freeing memory
 
 The first press starts a Python worker and loads the model into GPU memory. On an RTX 4090 with an NVMe disk, Nano is ready about 7 s after the press, and 2B about 6 s after that. A slower disk or GPU, or the first run after a reboot, takes longer. The listening row shows Starting until the model is ready. Later presses start at once, because the model stays loaded.
@@ -76,6 +92,7 @@ The microphone also closes by itself after a minute of silence, so a forgotten d
 | Model | Nano · Fast, or 2B · Accurate (download about 0.9 GB or 4.3 GB) |
 | Language | Detect automatically, or one of English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic |
 | Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
+| Run on | Auto (a CUDA GPU when there is one), or CPU |
 | Free memory | After 10 minutes unused (default), 20 minutes, 1 hour, or never |
 
 Settings also has **Try it**, which checks the microphone without touching a prompt.

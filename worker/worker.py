@@ -80,6 +80,14 @@ IDLE_STOP_S = 60  # default: a microphone left on stops itself after this much s
 PREVIEW_TOKENS = 12  # how far past the committed text the gray preview reads
 
 
+def run_device():
+    """"cuda" when a CUDA GPU is there and the user did not ask for the CPU, else "cpu"."""
+    import torch
+    if os.environ.get("LIVE_DICTATION_DEVICE") == "cpu" or not torch.cuda.is_available():
+        return "cpu"
+    return "cuda"
+
+
 def preview_transcriber():
     """A StreamingTranscriber that also reads a few tokens past the stop point, shown as a gray preview.
 
@@ -195,6 +203,7 @@ class Session:
         threading.Thread(target=guarded, daemon=True).start()
         used = self.usage()
         emit({"type": "started", "id": self.id, "model": getattr(self.asr, "name", ""),
+              "device": getattr(self.asr, "device", ""),
               "gpuBytes": used.get("gpuBytes"), "ramBytes": used.get("ramBytes")})
         shown_preview = ""
         last_sound = time.monotonic()
@@ -259,7 +268,10 @@ class Worker:
                     return self.loaded[model]
             raise RuntimeError(f"The {model} model failed to load.")
         try:
-            asr = preview_transcriber()(model, language="ko")
+            device = run_device()
+            # On a CPU one step costs about 0.7 to 0.9 s with Nano, so a 0.5 s step falls behind the
+            # speaker. A 1.5 s step keeps up (measured real-time factor 0.3 to 0.5) at the same accuracy.
+            asr = preview_transcriber()(model, language="ko", device=device, step=0.5 if device == "cuda" else 1.5)
             asr.name = model
             with self.lock:
                 self.loaded[model] = asr
@@ -275,7 +287,7 @@ class Worker:
 
     def usage(self):
         """What this process holds right now: loaded models, GPU memory and RAM, in bytes."""
-        info = {"loaded": sorted(self.loaded)}
+        info = {"loaded": sorted(self.loaded), "device": run_device() if self.loaded else None}
         try:
             import torch
             info["gpuBytes"] = torch.cuda.memory_reserved() if torch.cuda.is_available() else 0

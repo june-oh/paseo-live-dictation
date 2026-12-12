@@ -6,6 +6,8 @@ export type Model = (typeof MODELS)[number];
 export const LATENCIES = ["low", "balanced", "accurate"] as const;
 // Minutes without dictation before the speech worker quits and frees its GPU memory and RAM.
 // The next press loads the model again. "never" keeps it loaded until Paseo closes.
+// Where the model runs. "auto" uses a CUDA GPU when there is one; "cpu" is for Macs and small GPUs.
+export const DEVICES = ["auto", "cpu"] as const;
 export const UNLOAD_AFTER = ["10", "20", "60", "never"] as const;
 
 export const MODEL_LABELS: Record<Model, { label: string; short: string; description: string }> = {
@@ -42,6 +44,7 @@ export const dictationSettings = defineSettings({
     language: z.string().default("auto"),
     latency: z.enum(LATENCIES).default("balanced"),
     unloadAfter: z.enum(UNLOAD_AFTER).default("10"),
+    device: z.enum(DEVICES).default("auto"),
   }),
 });
 
@@ -58,6 +61,7 @@ export const statusRpc = defineRpc({
     models: z.record(z.string(), z.boolean()).optional(),
     // What the speech worker holds now. `loaded` is empty when nothing is in memory.
     loaded: z.array(z.string()).optional(),
+    device: z.string().nullable().optional(),
     gpuBytes: z.number().nullable().optional(),
     ramBytes: z.number().nullable().optional(),
   }),
@@ -79,6 +83,8 @@ export const listenSubscription = defineSubscription({
     z.object({
       type: z.literal("started"),
       model: z.string().optional(),
+      // "cuda" or "cpu": where the listening model runs.
+      device: z.string().optional(),
       // Memory the speech worker holds once the model is ready, in bytes.
       gpuBytes: z.number().optional(),
       ramBytes: z.number().optional(),

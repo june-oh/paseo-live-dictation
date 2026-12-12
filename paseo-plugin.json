@@ -1,7 +1,7 @@
 {
   "id": "live-dictation",
   "name": "Live Dictation",
-  "description": "Words appear in the composer while you speak, with Cohere Transcribe 2 running on your own GPU.",
+  "description": "Words appear in the composer while you speak, with Cohere Transcribe 2 running on your own computer.",
   "icon": "assets/icon.png",
   "media": [
     "https://raw.githubusercontent.com/june-oh/paseo-live-dictation/main/assets/screenshot.png",

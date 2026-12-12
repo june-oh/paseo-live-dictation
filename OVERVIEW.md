@@ -17,7 +17,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 ## Setup
 
 - Run the Paseo daemon on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
-- Install Python 3.11 or newer with `transcribe2-streaming` and `sounddevice`. The README has the commands. Use a CUDA GPU if you can. On a CPU, use the Nano model.
+- Install Python 3.11 or newer with `transcribe2-streaming` and `sounddevice`. The README has the commands. A CUDA GPU is fastest. Without one, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
 - In the plugin settings, enter the path to that Python executable and press Check.
 - Download a model with the settings button. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
 
@@ -26,6 +26,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 - Model: Nano is faster. 2B is more accurate, especially with mixed languages, and needs about 5 GB of GPU memory. You can also switch from the model name in the listening row above the composer.
 - Language: Detect automatically, or one of the 14 languages the model supports (English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek and Arabic).
 - Latency: Low shows words sooner. Accurate waits longer and makes fewer errors.
+- Run on: Auto uses a CUDA GPU when there is one. CPU keeps the GPU free. Use Nano on a CPU, because 2B falls behind there.
 - Free memory: the worker quits and frees the model's memory after 10 minutes without dictation. You can choose 20 minutes, 1 hour or never. Status shows what is loaded and how much memory it uses.
 - Try it: speak into the microphone and see the transcript in settings, without touching a prompt.
 

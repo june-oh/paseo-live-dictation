@@ -31,7 +31,8 @@ function Waveform({ levels, color, live }: { levels: readonly number[]; color: s
 function memoryLabel(state: DictationState): string | null {
   const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
   const parts = [
-    state.gpuBytes ? `GPU ${gb(state.gpuBytes)}` : null,
+    state.device === "cpu" ? "CPU" : null,
+    state.gpuBytes && state.device !== "cpu" ? `GPU ${gb(state.gpuBytes)}` : null,
     state.ramBytes ? `RAM ${gb(state.ramBytes)}` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;

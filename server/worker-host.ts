@@ -16,9 +16,10 @@ function workerPath(): string {
   return file;
 }
 
-function pythonEnv(offline: boolean): NodeJS.ProcessEnv {
+function pythonEnv(offline: boolean, device = "auto"): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    LIVE_DICTATION_DEVICE: device,
     PYTHONIOENCODING: "utf-8",
     PYTHONUNBUFFERED: "1",
     // The worker never downloads a model by itself; only the settings action does.
@@ -30,6 +31,14 @@ function pythonEnv(offline: boolean): NodeJS.ProcessEnv {
 export class WorkerHost {
   private child: ChildProcessWithoutNullStreams | null = null;
   private python = "";
+  private device = "auto";
+
+  /** "auto" or "cpu". A change takes effect with the next worker, so a running one quits. */
+  setDevice(device: string) {
+    if (device === this.device) return;
+    this.device = device;
+    if (this.sessions.size === 0) this.dispose();
+  }
   private stderrTail: string[] = [];
   private sessions = new Map<string, (event: WorkerEvent) => void>();
   private statusWaiters: ((event: WorkerEvent) => void)[] = [];
@@ -73,7 +82,7 @@ export class WorkerHost {
     this.dispose();
     const child = spawnProcess(python, ["-u", workerPath()], {
       stdio: "pipe",
-      env: pythonEnv(true),
+      env: pythonEnv(true, this.device),
       shell: false,
     });
     this.child = child;

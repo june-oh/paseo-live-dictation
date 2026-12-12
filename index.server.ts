@@ -16,6 +16,7 @@ export default function contribute(server: PluginServerContext) {
   async function current() {
     const state = await settings.read();
     if (state.status !== "ready") throw new Error(`Invalid settings: ${state.error}`);
+    worker.setDevice(state.values.device);
     return state.values;
   }
 
@@ -41,6 +42,7 @@ export default function contribute(server: PluginServerContext) {
       microphone: (s.microphone as string | null) ?? null,
       models: s.models as Record<string, boolean>,
       loaded: (s.loaded as string[] | undefined) ?? [],
+      device: (s.device as string | null | undefined) ?? null,
       gpuBytes: (s.gpuBytes as number | null | undefined) ?? null,
       ramBytes: (s.ramBytes as number | null | undefined) ?? null,
     };
@@ -107,6 +109,7 @@ export default function contribute(server: PluginServerContext) {
               send({
                 type: "started",
                 ...(event.model ? { model: String(event.model) } : {}),
+                ...(event.device ? { device: String(event.device) } : {}),
                 ...(typeof event.gpuBytes === "number" ? { gpuBytes: event.gpuBytes } : {}),
                 ...(typeof event.ramBytes === "number" ? { ramBytes: event.ramBytes } : {}),
               });

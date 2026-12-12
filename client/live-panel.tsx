@@ -37,9 +37,25 @@ function statusText(state: DictationState): string {
  * the model listening. The words themselves go straight into the composer, so they are not
  * repeated here.
  */
-export function LivePanel({ state, theme, onStop }: { state: DictationState; theme: PluginTheme; onStop?: () => void }) {
+export function LivePanel({
+  state,
+  theme,
+  onStop,
+  onPickModel,
+  chosenModel,
+}: {
+  state: DictationState;
+  theme: PluginTheme;
+  onStop?: () => void;
+  onPickModel?: () => void;
+  /** The model in settings; differs from the listening one until the next dictation. */
+  chosenModel?: string | null;
+}) {
   const c = theme.colors;
-  const model = state.model ? MODEL_LABELS[state.model as keyof typeof MODEL_LABELS]?.short ?? state.model : null;
+  const name = (m: string) => MODEL_LABELS[m as keyof typeof MODEL_LABELS]?.short ?? m;
+  const model = state.model ? name(state.model) : null;
+  const next = chosenModel && state.model && chosenModel !== state.model ? name(chosenModel) : null;
+  const modelText = model ? `${model}${next ? ` → ${next} next time` : state.notice ? ` · ${state.notice}` : ""}` : null;
   const listening = state.phase === "listening";
   return (
     <View
@@ -60,10 +76,29 @@ export function LivePanel({ state, theme, onStop }: { state: DictationState; the
     >
       <Waveform levels={state.levels} color={listening ? c.accent : c.foregroundMuted} live={listening} />
       <Text style={{ fontSize: 12, color: c.foreground }}>{statusText(state)}</Text>
-      {model ? (
+      {modelText && onPickModel ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Dictation model: ${modelText}. Change model`}
+          onPress={onPickModel}
+          style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3,
+            height: 22,
+            paddingHorizontal: 7,
+            borderRadius: 11,
+            backgroundColor: pressed || hovered ? c.surface2 : "transparent",
+          })}
+        >
+          <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
+            {modelText}
+          </Text>
+          <Text style={{ fontSize: 9, color: c.foregroundMuted }}>▾</Text>
+        </Pressable>
+      ) : modelText ? (
         <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
-          {model}
-          {state.notice ? ` · ${state.notice}` : ""}
+          {modelText}
         </Text>
       ) : null}
       {onStop && listening ? (

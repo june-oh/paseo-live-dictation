@@ -1,16 +1,16 @@
-import type { PluginClientContext, PluginComposerPillItemProps } from "@getpaseo/plugin/client";
+import { useSettings, type PluginClientContext, type PluginComposerPillItemProps } from "@getpaseo/plugin/client";
+import { dictationSettings } from "./shared/dictation";
 import { useSyncExternalStore } from "react";
 import { DictationController } from "./client/controller";
 import { createDictateItem } from "./client/dictate-item";
 import { LivePanel } from "./client/live-panel";
-import { ModelItem } from "./client/model-item";
+import { ModelPicker } from "./client/model-picker";
 import { createSettingsScreen } from "./client/settings-screen";
 
 export default function contribute(client: PluginClientContext) {
   const controller = new DictationController(client);
   const cleanups = [
     client.addComposerItem({ id: "dictate", Component: createDictateItem(controller) }),
-    client.addComposerItem({ id: "model", Component: ModelItem }),
     client.addSettingsScreen({
       id: "settings",
       title: "Transcribe 2 dictation",
@@ -20,10 +20,19 @@ export default function contribute(client: PluginClientContext) {
   ];
 
   // The live row sits in the pill track right above the composer.
-  function LivePill({ theme, layout }: PluginComposerPillItemProps) {
+  function LivePill({ theme, layout, openPopover }: PluginComposerPillItemProps) {
     const state = useSyncExternalStore(controller.subscribe, controller.getState);
+    const chosen = useSettings(dictationSettings);
     if (state.phase === "idle" || layout.platform !== "web") return null;
-    return <LivePanel state={state} theme={theme} onStop={() => void controller.stop()} />;
+    return (
+      <LivePanel
+        state={state}
+        theme={theme}
+        chosenModel={chosen.status === "ready" ? chosen.values.model : null}
+        onStop={() => void controller.stop()}
+        onPickModel={() => openPopover(ModelPicker)}
+      />
+    );
   }
   cleanups.push(client.addComposerPillItem({ id: "live", title: "Transcribe 2 dictation", Component: LivePill }));
 

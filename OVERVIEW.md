@@ -1,4 +1,4 @@
-Live Dictation adds a button to the Paseo composer. While you speak, each word goes into the prompt as soon as it is final. Recognition runs on your own computer with Cohere Transcribe 2, which covers 14 languages including Korean, Japanese, Chinese and Arabic.
+Live Dictation adds a button to the Paseo composer. While you speak, each word goes into the prompt as soon as it is final. Recognition runs on your own computer with Cohere Transcribe 2, which covers 14 languages. English and Korean are tested, and the model also covers Japanese, Chinese, Arabic and others.
 
 ## How it works
 

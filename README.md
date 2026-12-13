@@ -136,6 +136,8 @@ Paseo bundles the server code and cannot read files beside it. So the plugin emb
 
 For a bug or a feature you need, open an issue at https://github.com/june-oh/paseo-live-dictation/issues.
 
+If the plugin helps you, you can support its work through [GitHub Sponsors](https://github.com/sponsors/june-oh).
+
 ## License
 
 Apache-2.0

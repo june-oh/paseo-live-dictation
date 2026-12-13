@@ -45,3 +45,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 ## What comes next
 
 Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I plan to open a pull request to Paseo so that its own dictation, including the iOS and Android apps, can use it.
+
+## Feedback
+
+For a bug or a feature you need, open an issue at https://github.com/june-oh/paseo-live-dictation/issues.

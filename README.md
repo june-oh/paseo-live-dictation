@@ -132,6 +132,10 @@ paseo plugin logs live-dictation
 
 Paseo bundles the server code and cannot read files beside it. So the plugin embeds `worker/worker.py` as a string and writes it to a cache folder at run time.
 
+## Feedback
+
+For a bug or a feature you need, open an issue at https://github.com/june-oh/paseo-live-dictation/issues.
+
 ## License
 
 Apache-2.0

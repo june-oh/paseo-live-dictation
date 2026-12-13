@@ -2,7 +2,7 @@
 
 <h1 align="center">Live Dictation for Paseo</h1>
 
-<p align="center"><b>Talk to your agent. The words land in the prompt while you are still speaking.</b></p>
+<p align="center"><b>See your prompt as you speak.</b><br>Talk to your agent, and the words land in the prompt while you are still talking.</p>
 
 <p align="center"><img src="assets/screenshot.png" width="760" alt="Paseo composer with Live Dictation listening: a red listening row above the prompt and dictated words already in it"></p>
 

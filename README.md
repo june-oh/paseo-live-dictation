@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/june-oh/paseo-live-dictation/releases"><img alt="Release" src="https://img.shields.io/github/v/release/june-oh/paseo-live-dictation"></a>
-  <a href="https://paseo.sh/plugins/june-oh/live-dictation"><img alt="Paseo 0.20.2 or newer" src="https://img.shields.io/badge/paseo-%E2%89%A50.20.2-black"></a>
+  <a href="https://paseo.sh/plugins/june-oh/live-dictation"><img alt="Paseo 0.20.2 or newer" src="https://img.shields.io/badge/paseo-%E2%89%A50.20.2-orange"></a>
   <a href="https://github.com/june-oh/paseo-live-dictation/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-green"></a>
   <a href="https://github.com/sponsors/june-oh"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%99%A5-ea4aaa?logo=githubsponsors&logoColor=white"></a>
 </p>

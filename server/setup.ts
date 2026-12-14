@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { execCommand, spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 import { REQUIREMENTS } from "./worker-source";
@@ -28,8 +28,15 @@ const PYTHON_VERSION = "3.12";
 
 const isWindows = process.platform === "win32";
 
+/**
+ * The plugin's own folder. Everything it installs, and everything it ever deletes, is inside it.
+ * LIVE_DICTATION_HOME moves it; it must be an absolute path and is used as a parent folder, so the
+ * plugin never mixes its files with files already in the folder you name.
+ */
 export function cacheDir(): string {
-  const dir = process.env.LIVE_DICTATION_HOME || join(homedir(), ".cache", "paseo-live-dictation");
+  const home = process.env.LIVE_DICTATION_HOME;
+  if (home && !isAbsolute(home)) throw new Error(`LIVE_DICTATION_HOME must be an absolute path, not "${home}".`);
+  const dir = home ? join(home, "paseo-live-dictation") : join(homedir(), ".cache", "paseo-live-dictation");
   mkdirSync(dir, { recursive: true });
   return dir;
 }

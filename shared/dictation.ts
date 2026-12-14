@@ -47,7 +47,7 @@ export const dictationSettings = defineSettings({
     engine: z.enum(ENGINES).optional(),
     python: z.string().default("python"),
     model: z.enum(MODELS).default("nano"),
-    language: z.string().default("auto"),
+    language: z.enum(LANGUAGES.map((l) => l.value) as [string, ...string[]]).catch("auto").default("auto"),
     latency: z.enum(LATENCIES).default("balanced"),
     unloadAfter: z.enum(UNLOAD_AFTER).default("10"),
     device: z.enum(DEVICES).default("auto"),
@@ -82,14 +82,13 @@ export const statusRpc = defineRpc({
 
 export const stopRpc = defineRpc({
   name: "dictation.stop",
-  input: z.object({ id: z.string() }),
+  input: z.object({ id: z.string().min(1).max(100) }),
   output: z.object({ ok: z.boolean() }),
 });
 
 export const listenSubscription = defineSubscription({
   name: "dictation.listen",
-  // `path` feeds an audio file at speaking speed instead of the microphone, for testing.
-  input: z.object({ id: z.string(), path: z.string().optional() }),
+  input: z.object({ id: z.string().min(1).max(100) }),
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("loading") }),
     // `model` is the model actually listening: Nano while a bigger one is still loading.

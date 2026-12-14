@@ -8,7 +8,7 @@ import {
   SettingsSelect,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text } from "react-native";
 import {
   dictationSettings,
@@ -67,13 +67,17 @@ function memoryText(s: { device?: string | null; loaded?: string[]; gpuBytes?: n
   return `${loaded.join(" and ")} loaded${where}${parts.length ? `, using ${parts.join(" and ")}` : ""}.`;
 }
 
-function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void }) {
+function Download({ model, onDone }: { model: "nano" | "2b"; onDone: (error: string | null) => void }) {
   const [message, setMessage] = useState<string | null>(null);
-  useSubscription(downloadSubscription, { model }, (event) => {
+  const state = useSubscription(downloadSubscription, { model }, (event) => {
     if (event.type === "progress") return setMessage(event.line);
-    setMessage(event.type === "done" ? "Downloaded." : event.message);
-    onDone();
+    onDone(event.type === "done" ? null : event.message);
   });
+  // The connection dropped before an answer: say so instead of going quietly back to the button.
+  const failed = state.status === "error" ? state.error.message : null;
+  useEffect(() => {
+    if (failed) onDone(failed);
+  }, [failed]);
   return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
 }
 
@@ -97,6 +101,8 @@ export function createSettingsScreen(controller: DictationController) {
     // What the running setup was started for: the one-button install, or a reinstall.
     const [settingUp, setSettingUp] = useState<"download" | "reinstall" | null>(null);
     const [setupMessage, setSetupMessage] = useState<string | null>(null);
+    // Why the last download failed; shown under the button until the next try.
+    const [downloadError, setDownloadError] = useState<string | null>(null);
     const [preview, setPreview] = useState("");
     const previewRef = useRef("");
     const live = useSyncExternalStore(controller.subscribe, controller.getState);
@@ -160,13 +166,22 @@ export function createSettingsScreen(controller: DictationController) {
                 }}
               />
             ) : downloading ? (
-              <Download model={downloading} onDone={() => { setDownloading(null); void status.refetch(); }} />
+              <Download
+                model={downloading}
+                onDone={(error) => {
+                  setDownloading(null);
+                  setDownloadError(error);
+                  void status.refetch();
+                }}
+              />
             ) : (
               <SettingsAction
                 label={cached ? "Model files are on this computer" : noBuiltin2b ? "2B needs a GPU with the built-in engine" : "Model files are not downloaded"}
                 hint={
                   cached
                     ? undefined
+                    : downloadError
+                      ? `The download failed: ${downloadError} Press Download to try again; files already checked are kept.`
                     : needsEngine
                       ? (setupMessage ?? `Downloads ONNX Runtime from npm (about 115 MB, then trimmed to this computer's files) and the ONNX model files from Hugging Face (${size} GB) into the plugin's cache folder. Every file is pinned and checked. Nothing downloads until you press this.`)
                       : noBuiltin2b
@@ -178,6 +193,7 @@ export function createSettingsScreen(controller: DictationController) {
                 actionLabel={cached ? "Downloaded" : needsEngine ? "Set up and download" : "Download"}
                 disabled={cached || (!s?.ok && !needsEngine) || Boolean(noBuiltin2b)}
                 onPress={() => {
+                  setDownloadError(null);
                   if (!needsEngine) return setDownloading(values.model);
                   setSetupMessage(null);
                   setSettingUp("download");

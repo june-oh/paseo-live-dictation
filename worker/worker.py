@@ -240,6 +240,9 @@ class Session:
         except Exception as exc:
             emit({"type": "error", "id": self.id, "message": f"{type(exc).__name__}: {exc}"})
         finally:
+            # However the loop ended, the microphone turns off before the plugin hears "stopped".
+            self.cancelled.set()
+            self.stopping.set()
             self.asr.reset()
             emit({"type": "stopped", "id": self.id})
 

@@ -164,7 +164,7 @@ export class DictationController {
   }
 
   /** Resolves when the microphone is live; rejects with the reason it could not start. */
-  start(sink: TextSink, owner: object, path?: string): Promise<void> {
+  start(sink: TextSink, owner: object): Promise<void> {
     if (this.state.phase !== "idle") return Promise.reject(new Error("Dictation is already running."));
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     this.id = id;
@@ -204,7 +204,7 @@ export class DictationController {
       };
       const handle = this.client.subscribe(
         listenSubscription,
-        { id, ...(path ? { path } : {}) },
+        { id },
         (event) => {
           if (this.id !== id) return;
           switch (event.type) {
@@ -269,7 +269,9 @@ export class DictationController {
     const id = this.id;
     if (!id || this.state.phase === "finishing") return;
     this.update({ phase: "finishing", preview: "" });
-    await this.client.rpc(stopRpc, { id });
+    // The daemon no longer knows this session (its worker quit): close it here instead of waiting.
+    const { ok } = await this.client.rpc(stopRpc, { id }).catch(() => ({ ok: false }));
+    if (!ok && this.id === id) this.cancel();
   }
 
   /** Stops at once and drops words not inserted yet (the daemon cancels on release). */

@@ -8,7 +8,7 @@ Paseo's built-in dictation shows the text only after you stop talking, and in my
 
 The button starts a speech worker on the daemon's computer. It records that computer's default microphone and runs the streaming method of [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The built-in engine runs it with ONNX Runtime inside Paseo, so it needs no Python. The Python engine runs the original PyTorch package. The plugin never rewrites text it has inserted.
 
-Audio and text stay on that computer. The plugin sends nothing to a speech service.
+Audio stays on that computer. The plugin sends nothing to a speech service. The recognized text goes to the Paseo app you dictate from, which is another computer only if that app is connected to a remote daemon.
 
 While it records, the toolbar button turns into a red stop icon. Above existing agent chats, a red row shows a waveform, the model and the memory it holds. Press stop to insert the last words, or send the message, which also closes the microphone.
 

@@ -20,7 +20,8 @@ function emit(event) {
 
 /** "dml" (DirectML) on Windows unless the user asked for the CPU; "cpu" elsewhere. */
 function runEp() {
-  if (process.env.LIVE_DICTATION_DEVICE === "cpu" || process.platform !== "win32") return "cpu";
+  // The same rule as the installer (server/onnx.ts), which downloads fp16 weights only for DirectML.
+  if (process.env.LIVE_DICTATION_DEVICE === "cpu" || process.platform !== "win32" || process.arch !== "x64") return "cpu";
   return "dml";
 }
 const precision = (ep) => (ep === "dml" ? "fp16" : "fp32");
@@ -188,6 +189,8 @@ class Session {
           if (this.cancelled || this.stopAt <= Date.now()) {
             clearInterval(tick);
             thread.postMessage("stop");
+            // A read that never returns (a microphone unplugged mid-read) must not hold the session.
+            setTimeout(() => void thread.terminate(), 1000).unref();
           }
         }, 20);
       });
@@ -246,6 +249,9 @@ class Session {
       if (shown) emit({ type: "preview", id: this.id, text: "" });
     } catch (err) {
       emit({ type: "error", id: this.id, message: `${err.name ?? "Error"}: ${err.message ?? err}` });
+      // A decoding error leaves the loop early: turn the microphone off before saying stopped.
+      this.stop(true);
+      await capture;
     } finally {
       this.asr.reset();
       emit({ type: "stopped", id: this.id });

@@ -1,10 +1,10 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 import { modelsDir, onnxWorkerPath } from "./onnx";
+import { cacheDir } from "./setup";
 import { WORKER_SOURCE } from "./worker-source";
 
 export type WorkerEvent = { type: string; id?: string; [key: string]: unknown };
@@ -17,9 +17,7 @@ function engineKey(engine: Engine): string {
 }
 
 function workerPath(): string {
-  const dir = join(homedir(), ".cache", "paseo-live-dictation");
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "worker.py");
+  const file = join(cacheDir(), "worker.py");
   writeFileSync(file, WORKER_SOURCE, "utf8");
   return file;
 }
@@ -45,8 +43,11 @@ export class WorkerHost {
   setDevice(device: string) {
     if (device === this.device) return;
     this.device = device;
+    // During dictation the worker quits when the session ends instead.
     if (this.sessions.size === 0) this.dispose();
+    else this.restartWhenIdle = true;
   }
+  private restartWhenIdle = false;
   private stderrTail: string[] = [];
   private sessions = new Map<string, (event: WorkerEvent) => void>();
   private statusWaiters: ((event: WorkerEvent) => void)[] = [];
@@ -134,6 +135,7 @@ export class WorkerHost {
     } catch {
       return; // a library printed to stdout
     }
+    if (!event || typeof event !== "object" || typeof event.type !== "string") return;
     if (event.type === "status") {
       this.statusWaiters.shift()?.(event);
       return;
@@ -142,7 +144,13 @@ export class WorkerHost {
   }
 
   private send(engine: Engine, command: Record<string, unknown>) {
-    this.start(engine).stdin.write(JSON.stringify(command) + "\n");
+    this.write(this.start(engine), command);
+  }
+
+  /** If the worker died, stdin reports an error; the exit handler already tells the user. */
+  private write(child: ChildProcessWithoutNullStreams, command: Record<string, unknown>) {
+    if (!child.stdin.listenerCount("error")) child.stdin.on("error", () => undefined);
+    child.stdin.write(JSON.stringify(command) + "\n");
   }
 
   status(engine: Engine): Promise<WorkerEvent> {
@@ -150,7 +158,7 @@ export class WorkerHost {
       try {
         const child = this.start(engine); // may replace the worker, so wait to queue until after
         this.statusWaiters.push(resolve);
-        child.stdin.write(JSON.stringify({ cmd: "status" }) + "\n");
+        this.write(child, { cmd: "status" });
       } catch (err) {
         resolve({ type: "status", package: false, message: String(err) });
       }
@@ -166,11 +174,12 @@ export class WorkerHost {
     this.sessions.set(command.id, (event) => {
       if (event.type === "stopped") {
         this.sessions.delete(command.id);
-        this.armUnload();
+        if (this.restartWhenIdle && this.sessions.size === 0) this.dispose();
+        else this.armUnload();
       }
       onEvent(event);
     });
-    child.stdin.write(JSON.stringify({ cmd: "start", ...command }) + "\n");
+    this.write(child, { cmd: "start", ...command });
   }
 
   get running(): boolean {
@@ -184,15 +193,18 @@ export class WorkerHost {
 
   stop(id: string, cancel = false): boolean {
     if (!this.child || !this.sessions.has(id)) return false;
-    this.child.stdin.write(JSON.stringify({ cmd: cancel ? "cancel" : "stop", id }) + "\n");
+    this.write(this.child, { cmd: cancel ? "cancel" : "stop", id });
     return true;
   }
 
   dispose() {
     if (this.unloadTimer) clearTimeout(this.unloadTimer);
     this.unloadTimer = null;
+    this.restartWhenIdle = false;
     const child = this.child;
     this.child = null;
+    // The exit handler ignores a worker that is no longer current, so answer what it owed here.
+    this.failPending("The speech worker was stopped.");
     if (child) void terminateProcess(child);
   }
 }

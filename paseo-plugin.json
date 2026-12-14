@@ -1,7 +1,7 @@
 {
   "id": "live-dictation",
   "name": "Live Dictation",
-  "description": "Words appear in the composer while you speak, with Cohere Transcribe 2 running on your own computer.",
+  "description": "Live speech-to-text (ASR) voice dictation: words appear in the composer while you speak, with Cohere Transcribe 2 running on your own computer.",
   "icon": "assets/icon.png",
   "media": [
     "https://raw.githubusercontent.com/june-oh/paseo-live-dictation/eab582e33dc88c6c3f8aa8ab74bd570b54ea6607/assets/cover.png",

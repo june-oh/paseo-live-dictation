@@ -29,9 +29,9 @@ Live Dictation is a [Paseo](https://paseo.sh) plugin. Press its button in the co
 
 The built-in engine needs no Python. Every file goes into the plugin's own folder, `~/.cache/paseo-live-dictation`, and every download is pinned and checked against a hash. The plugin deletes files only inside that folder.
 
-On Windows, the built-in engine uses any GPU through DirectML. On Linux and macOS it runs Nano on the CPU. So far only Windows is tested.
+On Windows, the built-in engine uses any GPU through DirectML. On Linux and on Macs with Apple silicon it runs Nano on the CPU. ONNX Runtime has no build for Intel Macs, so use the Python engine there. So far only Windows is tested.
 
-To remove everything, run `paseo plugin remove live-dictation` and delete `~/.cache/paseo-live-dictation`.
+To remove everything, run `paseo plugin remove live-dictation`, then delete `~/.cache/paseo-live-dictation` (engine and model files) and `~/.paseo/plugin-settings/live-dictation` (settings). The Python engine also keeps its model files in the Hugging Face cache.
 
 <details>
 <summary>Use the Python engine instead</summary>

@@ -94,7 +94,8 @@ export function createSettingsScreen(controller: DictationController) {
     const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
     const pythonInput = useRef<{ getText(): string } | null>(null);
     const [downloading, setDownloading] = useState<"nano" | "2b" | null>(null);
-    const [settingUp, setSettingUp] = useState(false);
+    // What the running setup was started for: the one-button install, or a reinstall.
+    const [settingUp, setSettingUp] = useState<"download" | "reinstall" | null>(null);
     const [setupMessage, setSetupMessage] = useState<string | null>(null);
     const [preview, setPreview] = useState("");
     const previewRef = useRef("");
@@ -113,7 +114,7 @@ export function createSettingsScreen(controller: DictationController) {
     const engine = resolveEngine(values);
     const gpu = values.device !== "cpu" && (s?.cuda ?? true);
     const size = downloadSize(engine, values.model, gpu);
-    const noBuiltin2b = engine === "builtin" && values.model === "2b" && s?.ok && !s.cuda;
+    const noBuiltin2b = engine === "builtin" && values.model === "2b" && s !== undefined && s.cuda === false;
     // The built-in engine installs on the first download, so the user only presses one button.
     const needsEngine = engine === "builtin" && s?.engineReady === false;
 
@@ -148,11 +149,11 @@ export function createSettingsScreen(controller: DictationController) {
               options={UNLOAD_OPTIONS}
               onValueChange={(unloadAfter) => void save({ unloadAfter: unloadAfter as typeof values.unloadAfter })}
             />
-            {settingUp && needsEngine ? (
+            {settingUp === "download" ? (
               <Setup
                 engine={engine}
                 onDone={({ message, ok }) => {
-                  setSettingUp(false);
+                  setSettingUp(null);
                   setSetupMessage(message);
                   if (ok) setDownloading(values.model);
                   else void status.refetch();
@@ -179,7 +180,7 @@ export function createSettingsScreen(controller: DictationController) {
                 onPress={() => {
                   if (!needsEngine) return setDownloading(values.model);
                   setSetupMessage(null);
-                  setSettingUp(true);
+                  setSettingUp("download");
                 }}
               />
             )}
@@ -195,11 +196,11 @@ export function createSettingsScreen(controller: DictationController) {
               options={ENGINE_OPTIONS}
               onValueChange={(next) => void save({ engine: next as Engine }).then(() => status.refetch())}
             />
-            {settingUp && !needsEngine ? (
+            {settingUp === "reinstall" ? (
               <Setup
                 engine={engine}
                 onDone={async ({ python, message }) => {
-                  setSettingUp(false);
+                  setSettingUp(null);
                   setSetupMessage(message);
                   if (python) await save({ python });
                   void status.refetch();
@@ -217,7 +218,7 @@ export function createSettingsScreen(controller: DictationController) {
                 actionLabel={s?.ok ? "Reinstall" : "Set up"}
                 onPress={() => {
                   setSetupMessage(null);
-                  setSettingUp(true);
+                  setSettingUp("reinstall");
                 }}
               />
             )}

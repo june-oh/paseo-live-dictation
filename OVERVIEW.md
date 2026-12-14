@@ -24,7 +24,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 
 - Run the Paseo daemon on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
 - In the plugin settings, press Set up and download under Speech model. One press installs the built-in engine (about 115 MB, no Python needed) and downloads the model.
-- On Windows, the built-in engine uses any GPU through DirectML. Elsewhere, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
+- On Windows, the built-in engine uses any GPU through DirectML. On Linux and on Macs with Apple silicon, or with Run on set to CPU, Nano runs on the CPU. Intel Macs need the Python engine. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
 - With the built-in engine, Nano is about 1.0 GB on a GPU and 2.1 GB on a CPU, and 2B is about 4.5 GB and needs a GPU. So far only Windows is tested.
 - The Python engine is the other choice, for NVIDIA GPUs or your own environment. Choose it under Engine and press Set up, then Download. Its Set up takes about a minute and downloads about 3 GB with an NVIDIA GPU. On Linux it needs the PortAudio library. Its model files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
 

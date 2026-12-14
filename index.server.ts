@@ -1,5 +1,5 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { downloadOnnxModel, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
+import { downloadOnnxModel, onnxEp, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
 import { setUpPython } from "./server/setup";
 import { downloadModel, type Engine, WorkerHost } from "./server/worker-host";
 import {
@@ -33,9 +33,10 @@ export default function contribute(server: PluginServerContext) {
   }
 
   server.handle(statusRpc, async () => {
-    const { engine, kind } = await current();
+    const { engine, kind, device } = await current();
     if (kind === "builtin" && !onnxRuntimeReady()) {
-      return { ok: false, engine: kind, engineReady: false, message: "Not set up yet. Press Set up and download under Speech model." };
+      // `cuda` says whether a GPU will be used, so the settings show the right download size.
+      return { ok: false, engine: kind, engineReady: false, cuda: onnxEp(device) === "dml", message: "Not set up yet. Press Set up and download under Speech model." };
     }
     // Checking the status should not start a worker that stays in memory.
     const wasRunning = worker.running;

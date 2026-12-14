@@ -13,28 +13,32 @@ Live Dictation is a [Paseo](https://paseo.sh) plugin. Press its button in the co
 - **English, Korean and 12 more languages, detected automatically.** English and Korean are tested. The model also covers Japanese, Chinese, Arabic, Vietnamese and eight European languages.
 - **Your words stay in place.** Click elsewhere or edit the prompt while you talk, and the next words still follow the earlier ones.
 
-## Quick start
+## Install
 
-```bash
-paseo plugin add git:june-oh/paseo-live-dictation
-```
+1. Add the plugin:
 
-Then open Settings → Plugins → Live Dictation:
+   ```bash
+   paseo plugin add git:june-oh/paseo-live-dictation
+   ```
 
-1. Press **Set up** under Engine. The built-in engine needs no Python: the plugin downloads ONNX Runtime and a microphone library from npm, about 100 MB, into `~/.cache/paseo-live-dictation/node`.
-2. Press Download. Nano is about 1.0 GB on a GPU and 2.1 GB on a CPU.
+   This copies only the plugin's own code. Nothing large downloads yet.
+2. Open Settings → Plugins → Live Dictation and press **Set up and download** under Speech model. One press does two things:
+   - It downloads ONNX Runtime and a microphone library from npm, about 115 MB. It then deletes the ONNX Runtime files for other operating systems, which leaves about 75 MB on disk.
+   - It downloads the Nano model from Hugging Face: about 1.0 GB on a GPU, or 2.1 GB on a CPU.
 3. Press the waveform button in the composer and speak.
 
-On Windows, the built-in engine uses any GPU through DirectML. On Linux and macOS it runs Nano on the CPU.
+The built-in engine needs no Python. Every file goes into the plugin's own folder, `~/.cache/paseo-live-dictation`, and every download is pinned and checked against a hash. The plugin deletes files only inside that folder.
+
+On Windows, the built-in engine uses any GPU through DirectML. On Linux and macOS it runs Nano on the CPU. So far only Windows is tested.
+
+To remove everything, run `paseo plugin remove live-dictation` and delete `~/.cache/paseo-live-dictation`.
 
 <details>
 <summary>Use the Python engine instead</summary>
 
 The Python engine runs PyTorch, which is fastest with an NVIDIA GPU, and also runs 2B on Linux. Choose **Python** under Engine and press **Set up**. The plugin creates a Python environment in `~/.cache/paseo-live-dictation/env` and installs PyTorch, transcribe2-streaming and sounddevice. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU. Then press Download: Nano is about 0.9 GB. On Linux, sounddevice needs the system PortAudio library (for example `libportaudio2` on Ubuntu).
 
-To use your own environment, you need Python 3.11 or newer.
-
-You need Python 3.11 or newer.
+To use your own environment, you need Python 3.11 or newer:
 
 ```bash
 python -m venv t2env
@@ -137,12 +141,12 @@ Settings also has **Try it**, which checks the microphone without touching a pro
 
 ### What the plugin runs and stores
 
-- **Set up** runs only when you press it, and installs only what the chosen engine needs.
-- Built-in engine: Set up downloads three pinned npm packages from registry.npmjs.org: onnxruntime-node 1.31.1 and onnxruntime-common 1.31.1 (MIT), and @picovoice/pvrecorder-node 1.2.9 (Apache-2.0) for the microphone. Each tarball must match its npm integrity hash. No install scripts run. They go into `~/.cache/paseo-live-dictation/node`, and the worker runs with Paseo's own executable (`ELECTRON_RUN_AS_NODE=1`). Download fetches the ONNX model files from one pinned Hugging Face revision of [june-oh/transcribe2-onnx](https://huggingface.co/june-oh/transcribe2-onnx). Every file must match the size and SHA-256 in [`worker/onnx/models.json`](worker/onnx/models.json).
+- Nothing installs until you press **Set up and download** (built-in engine) or **Set up** (Python engine), and only what the chosen engine needs.
+- Built-in engine: the button downloads three pinned npm packages from registry.npmjs.org: onnxruntime-node 1.31.1 and onnxruntime-common 1.31.1 (MIT), and @picovoice/pvrecorder-node 1.2.9 (Apache-2.0) for the microphone. Each tarball must match its npm integrity hash. No install scripts run. They go into `~/.cache/paseo-live-dictation/node`. onnxruntime-node ships native files for every operating system, so the plugin then deletes all but the ones for this computer, inside that folder only. The worker runs with Paseo's own executable (`ELECTRON_RUN_AS_NODE=1`). The same press then fetches the ONNX model files from one pinned Hugging Face revision of [june-oh/transcribe2-onnx](https://huggingface.co/june-oh/transcribe2-onnx). Every file must match the size and SHA-256 in [`worker/onnx/models.json`](worker/onnx/models.json).
 - Python engine: Set up uses `uv` from your PATH. Without one, it downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv then downloads Python 3.12 if needed and installs one hashed package lock from [`worker/requirements`](worker/requirements) with `--require-hashes`: a CUDA 12.8 build of PyTorch when `nvidia-smi` finds a GPU, a CPU build otherwise. Everything goes into `~/.cache/paseo-live-dictation`.
 - The Python engine runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
 - It records the default microphone of the computer where the Paseo daemon runs.
-- The Python worker runs with `HF_HUB_OFFLINE=1`. With either engine, model files download only when you press Download. The Python engine fetches them from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
+- The Python worker runs with `HF_HUB_OFFLINE=1`. With either engine, model files download only when you press the download button. The Python engine fetches them from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
 - It sends nothing to a speech service.
 
 ### Limits

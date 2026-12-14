@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { execCommand } from "@getpaseo/plugin/server";
 import { cacheDir } from "./setup";
@@ -116,7 +116,34 @@ export async function setUpOnnx(log: (line: string) => void, signal: AbortSignal
     rmSync(archive, { force: true });
     log(`Installed ${p.name} ${p.version}.`);
   }
+  pruneOtherPlatforms(log);
   onnxWorkerPath();
+}
+
+/**
+ * onnxruntime-node ships native binaries for every platform (about 290 MB unpacked). This keeps
+ * only the one for this computer. It only deletes inside <cache>/node/node_modules/onnxruntime-node/bin,
+ * a folder this plugin created; nothing installed by anyone else is touched.
+ */
+function pruneOtherPlatforms(log: (line: string) => void): void {
+  const bin = join(nodeDir(), "node_modules", "onnxruntime-node", "bin", "napi-v6");
+  // Never prune if this computer's own binary is missing: the engine would not run either way.
+  if (!existsSync(join(bin, process.platform, process.arch))) return;
+  let removed = 0;
+  for (const platform of readdirSync(bin)) {
+    const platformDir = join(bin, platform);
+    if (platform !== process.platform) {
+      rmSync(platformDir, { recursive: true, force: true });
+      removed++;
+      continue;
+    }
+    for (const arch of readdirSync(platformDir)) {
+      if (arch === process.arch) continue;
+      rmSync(join(platformDir, arch), { recursive: true, force: true });
+      removed++;
+    }
+  }
+  if (removed) log(`Removed ONNX Runtime files for other platforms (kept ${process.platform}/${process.arch}).`);
 }
 
 function sha256File(path: string): Promise<string> {

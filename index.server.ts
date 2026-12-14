@@ -35,7 +35,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(statusRpc, async () => {
     const { engine, kind } = await current();
     if (kind === "builtin" && !onnxRuntimeReady()) {
-      return { ok: false, engine: kind, message: "The built-in engine is not set up yet. Press Set up: it downloads ONNX Runtime (about 100 MB)." };
+      return { ok: false, engine: kind, engineReady: false, message: "Not set up yet. Press Set up and download under Speech model." };
     }
     // Checking the status should not start a worker that stays in memory.
     const wasRunning = worker.running;
@@ -46,6 +46,7 @@ export default function contribute(server: PluginServerContext) {
     return {
       ok: true,
       engine: kind,
+      engineReady: true,
       python: `${s.python} (${s.executable})`,
       cuda: Boolean(s.cuda),
       gpu: (s.gpu as string | null) ?? null,

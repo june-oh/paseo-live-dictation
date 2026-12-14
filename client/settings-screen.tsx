@@ -77,12 +77,12 @@ function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void 
   return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
 }
 
-function Setup({ engine, onDone }: { engine: Engine; onDone: (result: { python?: string; message: string }) => void }) {
+function Setup({ engine, onDone }: { engine: Engine; onDone: (result: { ok: boolean; python?: string; message: string }) => void }) {
   const [line, setLine] = useState("Starting…");
   useSubscription(setupSubscription, {}, (event) => {
     if (event.type === "log") setLine(event.line);
-    else if (event.type === "done") onDone({ python: event.python, message: engine === "python" ? "Python is set up." : "The built-in engine is set up." });
-    else onDone({ message: event.message });
+    else if (event.type === "done") onDone({ ok: true, python: event.python, message: engine === "python" ? "Python is set up." : "The built-in engine is set up." });
+    else onDone({ ok: false, message: event.message });
   });
   return <SettingsRow label={engine === "python" ? "Setting up Python" : "Setting up the built-in engine"} hint={line} />;
 }
@@ -114,6 +114,8 @@ export function createSettingsScreen(controller: DictationController) {
     const gpu = values.device !== "cpu" && (s?.cuda ?? true);
     const size = downloadSize(engine, values.model, gpu);
     const noBuiltin2b = engine === "builtin" && values.model === "2b" && s?.ok && !s.cuda;
+    // The built-in engine installs on the first download, so the user only presses one button.
+    const needsEngine = engine === "builtin" && s?.engineReady === false;
 
     const sink = {
       get prompt() {
@@ -146,7 +148,17 @@ export function createSettingsScreen(controller: DictationController) {
               options={UNLOAD_OPTIONS}
               onValueChange={(unloadAfter) => void save({ unloadAfter: unloadAfter as typeof values.unloadAfter })}
             />
-            {downloading ? (
+            {settingUp && needsEngine ? (
+              <Setup
+                engine={engine}
+                onDone={({ message, ok }) => {
+                  setSettingUp(false);
+                  setSetupMessage(message);
+                  if (ok) setDownloading(values.model);
+                  else void status.refetch();
+                }}
+              />
+            ) : downloading ? (
               <Download model={downloading} onDone={() => { setDownloading(null); void status.refetch(); }} />
             ) : (
               <SettingsAction
@@ -154,15 +166,21 @@ export function createSettingsScreen(controller: DictationController) {
                 hint={
                   cached
                     ? undefined
-                    : noBuiltin2b
+                    : needsEngine
+                      ? (setupMessage ?? `Downloads ONNX Runtime from npm (about 115 MB, then trimmed to this computer's files) and the ONNX model files from Hugging Face (${size} GB) into the plugin's cache folder. Every file is pinned and checked. Nothing downloads until you press this.`)
+                      : noBuiltin2b
                       ? "On the CPU, choose Nano, or use the Python engine."
                       : engine === "python"
                         ? `Downloads the pinned model revision from Hugging Face (CohereLabs, Apache-2.0) into the Hugging Face cache, ${size} GB. Nothing downloads until you press this.`
                         : `Downloads ONNX files converted from Cohere Transcribe 2 (Apache-2.0) from one pinned Hugging Face revision, ${size} GB, and checks every file's SHA-256. Nothing downloads until you press this.`
                 }
-                actionLabel={cached ? "Downloaded" : "Download"}
-                disabled={cached || !s?.ok || Boolean(noBuiltin2b)}
-                onPress={() => setDownloading(values.model)}
+                actionLabel={cached ? "Downloaded" : needsEngine ? "Set up and download" : "Download"}
+                disabled={cached || (!s?.ok && !needsEngine) || Boolean(noBuiltin2b)}
+                onPress={() => {
+                  if (!needsEngine) return setDownloading(values.model);
+                  setSetupMessage(null);
+                  setSettingUp(true);
+                }}
               />
             )}
           </SettingsCard>
@@ -177,7 +195,7 @@ export function createSettingsScreen(controller: DictationController) {
               options={ENGINE_OPTIONS}
               onValueChange={(next) => void save({ engine: next as Engine }).then(() => status.refetch())}
             />
-            {settingUp ? (
+            {settingUp && !needsEngine ? (
               <Setup
                 engine={engine}
                 onDone={async ({ python, message }) => {
@@ -187,14 +205,14 @@ export function createSettingsScreen(controller: DictationController) {
                   void status.refetch();
                 }}
               />
-            ) : (
+            ) : needsEngine ? null : (
               <SettingsAction
-                label={engine === "python" ? "Set up Python for me" : "Set up the built-in engine"}
+                label={engine === "python" ? "Set up Python for me" : "Reinstall the built-in engine"}
                 hint={
                   setupMessage ??
                   (engine === "python"
                     ? "Creates a Python environment in the plugin's cache folder and installs PyTorch, transcribe2-streaming and sounddevice. Uses uv, and downloads a pinned uv from GitHub if you do not have it. About 3 GB with an NVIDIA GPU. Nothing installs until you press this."
-                    : "Downloads ONNX Runtime and a microphone library (pvrecorder) from npm into the plugin's cache folder, about 100 MB. Each package is pinned and checked against its npm integrity hash, and no install scripts run. Nothing installs until you press this.")
+                    : "Downloads ONNX Runtime and a microphone library (pvrecorder) from npm again, into the plugin's cache folder. Each package is pinned and checked against its npm integrity hash, and no install scripts run.")
                 }
                 actionLabel={s?.ok ? "Reinstall" : "Set up"}
                 onPress={() => {

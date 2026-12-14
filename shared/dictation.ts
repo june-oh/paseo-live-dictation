@@ -66,6 +66,8 @@ export const statusRpc = defineRpc({
     message: z.string().optional(),
     python: z.string().optional(),
     engine: z.enum(ENGINES).optional(),
+    // False when the built-in engine still needs ONNX Runtime; the first download installs it.
+    engineReady: z.boolean().optional(),
     cuda: z.boolean().optional(),
     gpu: z.string().nullable().optional(),
     microphone: z.string().nullable().optional(),

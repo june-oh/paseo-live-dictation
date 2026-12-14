@@ -77,6 +77,8 @@ export default function contribute(server: PluginServerContext) {
 
   const warm = async () => {
     const { engine, model } = await current();
+    // Before setup there is nothing to load, and the worker would only fail to start.
+    if (engine.kind === "builtin" && !onnxRuntimeReady()) return;
     worker.warm(engine, model === "nano" ? ["nano"] : ["nano", model]);
     await unloadLater();
   };
@@ -179,16 +181,20 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
-  server.handle(setupSubscription, async (_input, { push, signal }) => {
+  server.handle(setupSubscription, async ({ force }, { push, signal }) => {
     // Lines arrive faster than the client needs them; keep the order and drop nothing.
     let sent: Promise<unknown> = Promise.resolve();
     const log = (line: string) => {
       sent = sent.then(() => push({ type: "log", line: line.slice(0, 300) })).catch(() => undefined);
     };
     try {
+      // Replacing the engine under a running dictation would cut it off and lose its last words.
+      if (worker.recording) throw new Error("Stop dictating first, then set up again.");
       const python = await exclusive("setup", async () => {
+        // A running worker holds the engine's files open, which stops Windows from replacing them.
+        worker.dispose();
         const { kind } = await current();
-        return kind === "python" ? await setUpPython(log, signal) : (await setUpOnnx(log, signal), undefined);
+        return kind === "python" ? await setUpPython(log, signal) : (await setUpOnnx(log, signal, force === true), undefined);
       });
       worker.dispose(); // the next press starts a worker with what was just installed
       await sent;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execCommand } from "@getpaseo/plugin/server";
@@ -54,6 +54,10 @@ const MANIFEST = JSON.parse(ONNX_MODELS) as Manifest;
 function completeStamp(group: string): string {
   return createHash("sha256").update(`${MODEL_REVISION}\n${JSON.stringify(MANIFEST[group] ?? {})}`).digest("hex");
 }
+/** The stamp every model folder's .complete must hold; the worker gets the same list. */
+export function modelStamps(): Record<string, string> {
+  return Object.fromEntries(Object.keys(MANIFEST).map((g) => [g, completeStamp(g)]));
+}
 function groupComplete(group: string): boolean {
   try {
     return readFileSync(join(modelsDir(), group, ".complete"), "utf8").trim() === completeStamp(group);
@@ -79,15 +83,21 @@ export function onnxModelReady(model: string, device: string): boolean {
   return modelGroups(model, device).every(groupComplete);
 }
 
+function installedVersion(name: string): string | null {
+  try {
+    return JSON.parse(readFileSync(join(nodeDir(), "node_modules", name, "package.json"), "utf8")).version;
+  } catch {
+    return null;
+  }
+}
+
+/** This computer's ONNX Runtime binding, which antivirus or a manual cleanup can remove. */
+function nativeBinding(): string {
+  return join(nodeDir(), "node_modules", "onnxruntime-node", "bin", "napi-v6", process.platform, process.arch, "onnxruntime_binding.node");
+}
+
 export function onnxRuntimeReady(): boolean {
-  return PACKAGES.every((p) => {
-    try {
-      const pkg = JSON.parse(readFileSync(join(nodeDir(), "node_modules", p.name, "package.json"), "utf8"));
-      return pkg.version === p.version;
-    } catch {
-      return false;
-    }
-  });
+  return PACKAGES.every((p) => installedVersion(p.name) === p.version) && existsSync(nativeBinding());
 }
 
 /** Writes the worker next to its node_modules, so Node finds the packages, and returns its path. */
@@ -102,19 +112,18 @@ export function onnxWorkerPath(): string {
 
 const tar = () => (process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar");
 
-/** Installs the pinned packages into <cache>/node/node_modules. */
-export async function setUpOnnx(log: (line: string) => void, signal: AbortSignal): Promise<void> {
+/**
+ * Installs the pinned packages into <cache>/node/node_modules. `force` installs them again even when
+ * the version matches, which repairs a package whose files were removed.
+ */
+export async function setUpOnnx(log: (line: string) => void, signal: AbortSignal, force = false): Promise<void> {
   const modules = join(nodeDir(), "node_modules");
   mkdirSync(modules, { recursive: true });
   for (const p of PACKAGES) {
     const dest = join(modules, p.name);
-    try {
-      if (JSON.parse(readFileSync(join(dest, "package.json"), "utf8")).version === p.version) {
-        log(`${p.name} ${p.version} is already installed.`);
-        continue;
-      }
-    } catch {
-      // not installed yet
+    if (!force && installedVersion(p.name) === p.version && (p.name !== "onnxruntime-node" || existsSync(nativeBinding()))) {
+      log(`${p.name} ${p.version} is already installed.`);
+      continue;
     }
     log(`Downloading ${p.name} ${p.version} from npm…`);
     const res = await fetch(p.url, { signal });
@@ -126,35 +135,47 @@ export async function setUpOnnx(log: (line: string) => void, signal: AbortSignal
     }
     const archive = join(nodeDir(), `${p.name.replace("/", "-")}.tgz`);
     writeFileSync(archive, bytes);
-    // Unpack into a fresh folder and move it into place only when tar succeeded, so an interrupted
-    // install never leaves a package.json without its native files.
-    const staging = `${dest}.installing`;
-    rmSync(staging, { recursive: true, force: true });
+    // Unpack into a new folder and move it into place only when tar succeeded, so an interrupted
+    // install never leaves a package.json without its native files. The previous copy stays until
+    // the new one is in place.
+    const stamp = `${process.pid}-${Date.now()}`;
+    const staging = `${dest}.installing-${stamp}`;
+    const previous = `${dest}.previous-${stamp}`;
     mkdirSync(staging, { recursive: true });
     try {
       // npm tarballs keep everything under package/.
       await execCommand(tar(), ["-xzf", archive, "-C", staging, "--strip-components=1"], { timeout: 300_000 });
-      rmSync(dest, { recursive: true, force: true });
-      renameSync(staging, dest);
+      // Trim the folder this install just unpacked, never one that was already there.
+      if (p.name === "onnxruntime-node") pruneOtherPlatforms(join(staging, "bin", "napi-v6"), log);
+      const hadPrevious = existsSync(dest);
+      if (hadPrevious) renameSync(dest, previous);
+      try {
+        renameSync(staging, dest);
+      } catch (err) {
+        if (hadPrevious) renameSync(previous, dest);
+        throw err;
+      }
+      rmSync(previous, { recursive: true, force: true, maxRetries: 3 });
     } finally {
-      rmSync(staging, { recursive: true, force: true });
+      rmSync(staging, { recursive: true, force: true, maxRetries: 3 });
       rmSync(archive, { force: true });
     }
     log(`Installed ${p.name} ${p.version}.`);
   }
-  pruneOtherPlatforms(log);
   onnxWorkerPath();
 }
 
 /**
  * onnxruntime-node ships native binaries for every platform (about 290 MB unpacked). This keeps
- * only the one for this computer. It only deletes inside <cache>/node/node_modules/onnxruntime-node/bin,
- * a folder this plugin created; nothing installed by anyone else is touched.
+ * only the one for this computer. It runs only on the folder an install has just unpacked from the
+ * checked tarball, inside the plugin's cache folder; nothing that was already there is touched.
  */
-function pruneOtherPlatforms(log: (line: string) => void): void {
-  const bin = join(nodeDir(), "node_modules", "onnxruntime-node", "bin", "napi-v6");
+function pruneOtherPlatforms(bin: string, log: (line: string) => void): void {
   // Never prune if this computer's own binary is missing: the engine would not run either way.
   if (!existsSync(join(bin, process.platform, process.arch))) return;
+  // The real path must still be inside the cache folder: a redirected parent folder stops the prune.
+  const inside = relative(realpathSync(cacheDir()), realpathSync(bin));
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return;
   let removed = 0;
   // Folders only: a link is never followed or removed.
   const isDir = (path: string) => lstatSync(path).isDirectory();
@@ -247,10 +268,13 @@ export async function downloadOnnxModel(model: string, device: string, log: (lin
     const dir = join(modelsDir(), group);
     if (groupComplete(group)) continue;
     mkdirSync(dir, { recursive: true });
+    // The folder is about to change: until it is whole again, nothing may load it.
+    rmSync(join(dir, ".complete"), { force: true });
     for (const [file, { size, sha256 }] of Object.entries(files)) {
       const dest = join(dir, file);
       if (existsSync(dest) && statSync(dest).size === size) {
         // A file left by an earlier run or plugin version: use it only if its hash still matches.
+        log(`Checking ${group}/${file}…`);
         if ((await sha256File(dest)) === sha256) continue;
         rmSync(dest, { force: true });
       }

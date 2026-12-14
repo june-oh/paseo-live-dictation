@@ -269,9 +269,21 @@ export class DictationController {
     const id = this.id;
     if (!id || this.state.phase === "finishing") return;
     this.update({ phase: "finishing", preview: "" });
-    // The daemon no longer knows this session (its worker quit): close it here instead of waiting.
-    const { ok } = await this.client.rpc(stopRpc, { id }).catch(() => ({ ok: false }));
-    if (!ok && this.id === id) this.cancel();
+    let ok = false;
+    let failure: string | null = null;
+    try {
+      ({ ok } = await this.client.rpc(stopRpc, { id }));
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (ok) return;
+    // The daemon no longer knows this session: it may have just ended by itself, with its last words
+    // still on the way. Give the subscription a moment to close, then close it here.
+    setTimeout(() => {
+      if (this.id !== id) return;
+      if (failure) this.update({ error: `Stopping failed: ${failure}` });
+      this.cancel();
+    }, 3_000);
   }
 
   /** Stops at once and drops words not inserted yet (the daemon cancels on release). */

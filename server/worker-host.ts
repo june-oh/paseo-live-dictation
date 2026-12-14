@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
-import { modelsDir, onnxWorkerPath } from "./onnx";
+import { modelStamps, modelsDir, onnxWorkerPath } from "./onnx";
 import { cacheDir } from "./setup";
 import { WORKER_SOURCE } from "./worker-source";
 
@@ -43,10 +43,12 @@ export class WorkerHost {
   setDevice(device: string) {
     if (device === this.device) return;
     this.device = device;
-    // During dictation the worker quits when the session ends instead.
+    // During dictation the worker quits when the session ends instead, unless the device is
+    // changed back to the one the worker runs on.
     if (this.sessions.size === 0) this.dispose();
-    else this.restartWhenIdle = true;
+    else this.restartWhenIdle = this.device !== this.childDevice;
   }
+  private childDevice = "auto";
   private restartWhenIdle = false;
   private stderrTail: string[] = [];
   private sessions = new Map<string, (event: WorkerEvent) => void>();
@@ -97,14 +99,25 @@ export class WorkerHost {
             // Paseo's own runtime: Electron acts as plain Node with ELECTRON_RUN_AS_NODE.
             process.execPath,
             [onnxWorkerPath()],
-            { ...process.env, ELECTRON_RUN_AS_NODE: "1", LIVE_DICTATION_DEVICE: this.device, LIVE_DICTATION_MODELS: modelsDir() },
+            {
+              ...process.env,
+              ELECTRON_RUN_AS_NODE: "1",
+              LIVE_DICTATION_DEVICE: this.device,
+              LIVE_DICTATION_MODELS: modelsDir(),
+              LIVE_DICTATION_STAMPS: JSON.stringify(modelStamps()),
+            },
           ];
     const child = spawnProcess(command, args, { stdio: "pipe", env, shell: false });
     this.child = child;
+    this.childDevice = this.device;
     this.key = key;
     this.stderrTail = [];
-    createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
+    // A replaced worker may still print while it quits: only the current one is heard.
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      if (this.child === child) this.onLine(line);
+    });
     createInterface({ input: child.stderr }).on("line", (line) => {
+      if (this.child !== child) return;
       this.stderrTail.push(line);
       if (this.stderrTail.length > 20) this.stderrTail.shift();
     });
@@ -193,19 +206,36 @@ export class WorkerHost {
 
   stop(id: string, cancel = false): boolean {
     if (!this.child || !this.sessions.has(id)) return false;
-    this.write(this.child, { cmd: cancel ? "cancel" : "stop", id });
+    const child = this.child;
+    this.write(child, { cmd: cancel ? "cancel" : "stop", id });
+    // The microphone must turn off even if the worker stops answering (a model still loading in the
+    // Python worker, a stuck driver). Stopping decodes the words left, which takes longer on a CPU.
+    const timer = setTimeout(() => {
+      if (this.child === child && this.sessions.has(id)) this.dispose("The speech worker did not stop in time, so it was closed.");
+    }, cancel ? 5_000 : 60_000);
+    timer.unref?.();
     return true;
   }
 
-  dispose() {
+  /** True while a dictation session is open. */
+  get recording(): boolean {
+    return this.sessions.size > 0;
+  }
+
+  dispose(reason = "The speech worker was stopped.") {
     if (this.unloadTimer) clearTimeout(this.unloadTimer);
     this.unloadTimer = null;
     this.restartWhenIdle = false;
     const child = this.child;
     this.child = null;
     // The exit handler ignores a worker that is no longer current, so answer what it owed here.
-    this.failPending("The speech worker was stopped.");
-    if (child) void terminateProcess(child);
+    this.failPending(reason);
+    if (child) {
+      void terminateProcess(child).catch((err: unknown) => {
+        // Taskkill failed: the process, and so the microphone, may still be running. Say so in the log.
+        console.error(`live-dictation: could not stop the speech worker (pid ${child.pid}): ${err instanceof Error ? err.message : String(err)}`);
+      });
+    }
   }
 }
 
@@ -222,7 +252,7 @@ export function downloadModel(python: string, model: string, signal: AbortSignal
       tail.push(line);
       if (tail.length > 5) tail.shift();
     });
-    const onAbort = () => void terminateProcess(child);
+    const onAbort = () => void terminateProcess(child).catch(() => undefined);
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => reject(new Error(`Could not start ${python}: ${err.message}`)));
     child.on("exit", (code) => {

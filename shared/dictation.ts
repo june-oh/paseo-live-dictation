@@ -134,7 +134,8 @@ export const downloadSubscription = defineSubscription({
  */
 export const setupSubscription = defineSubscription({
   name: "dictation.setup",
-  input: z.object({}),
+  // `force` installs the built-in engine's packages again even when their version matches.
+  input: z.object({ force: z.boolean().optional() }),
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("log"), line: z.string() }),
     // `python` is the new environment's executable, which the client saves; absent for the built-in engine.

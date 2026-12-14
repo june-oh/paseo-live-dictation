@@ -200,7 +200,8 @@ class Session:
             finally:
                 self.chunks.put(None)
 
-        threading.Thread(target=guarded, daemon=True).start()
+        capture_thread = threading.Thread(target=guarded, daemon=True)
+        capture_thread.start()
         used = self.usage()
         emit({"type": "started", "id": self.id, "model": getattr(self.asr, "name", ""),
               "device": getattr(self.asr, "device", ""),
@@ -243,6 +244,7 @@ class Session:
             # However the loop ended, the microphone turns off before the plugin hears "stopped".
             self.cancelled.set()
             self.stopping.set()
+            capture_thread.join(timeout=2)  # the input stream closes when capture returns
             self.asr.reset()
             emit({"type": "stopped", "id": self.id})
 

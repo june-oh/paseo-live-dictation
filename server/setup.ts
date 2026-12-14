@@ -138,7 +138,7 @@ function run(command: string, args: string[], log: (line: string) => void, signa
     };
     createInterface({ input: child.stdout }).on("line", onLine);
     createInterface({ input: child.stderr }).on("line", onLine);
-    const onAbort = () => void terminateProcess(child);
+    const onAbort = () => void terminateProcess(child).catch(() => undefined);
     signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => {
       signal.removeEventListener("abort", onAbort);

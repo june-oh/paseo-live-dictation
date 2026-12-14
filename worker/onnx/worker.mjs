@@ -4,7 +4,7 @@
 //
 // Commands and events: see worker/worker.py. Models live in LIVE_DICTATION_MODELS:
 //   common/.complete, nano-fp16/.complete, ... written by the plugin after every file's hash matched.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { Worker as Thread } from "node:worker_threads";
@@ -25,8 +25,17 @@ function runEp() {
   return "dml";
 }
 const precision = (ep) => (ep === "dml" ? "fp16" : "fp32");
-const modelReady = (name, ep = runEp()) =>
-  Boolean(ROOT) && existsSync(`${ROOT}/common/.complete`) && existsSync(`${ROOT}/${name}-${precision(ep)}/.complete`);
+// The plugin passes what each finished folder's .complete must say (revision and file list), so the
+// worker and the settings agree on which models are ready.
+const STAMPS = JSON.parse(process.env.LIVE_DICTATION_STAMPS || "{}");
+function groupReady(group) {
+  try {
+    return Boolean(ROOT) && Boolean(STAMPS[group]) && readFileSync(`${ROOT}/${group}/.complete`, "utf8").trim() === STAMPS[group];
+  } catch {
+    return false;
+  }
+}
+const modelReady = (name, ep = runEp()) => groupReady("common") && groupReady(`${name}-${precision(ep)}`);
 
 async function recorderModule() {
   return (await import("@picovoice/pvrecorder-node")).PvRecorder;
@@ -190,7 +199,12 @@ class Session {
             clearInterval(tick);
             thread.postMessage("stop");
             // A read that never returns (a microphone unplugged mid-read) must not hold the session.
-            setTimeout(() => void thread.terminate(), 1000).unref();
+            // Ending the thread skips the recorder's own cleanup, so the worker process quits after
+            // this session and the operating system releases the device.
+            setTimeout(() => {
+              this.forcedStop = true;
+              void thread.terminate();
+            }, 1000).unref();
           }
         }, 20);
       });
@@ -342,17 +356,21 @@ class Worker {
       let asr;
       try {
         asr = await this.pick(id, model);
-        asr.configure(msg.language ?? "auto", msg.latency ?? "balanced");
       } catch (err) {
+        if (this.session !== session) return; // cancelled while loading; already answered
         this.session = null;
         return fail(String(err.message ?? err));
       }
-      if (this.session !== session) return; // cancelled while loading; already answered
+      // Cancelled while loading: already answered, and a newer session may own the slot now.
+      if (this.session !== session) return;
+      asr.configure(msg.language ?? "auto", msg.latency ?? "balanced");
       const s = new Session(id, asr, msg.source ?? "mic", msg.path, msg.idleStop === undefined ? IDLE_STOP_S : msg.idleStop, () => this.usage());
       this.session = s;
       if (session.stopped) s.stop(session.cancel);
       s.done.finally(() => {
         if (this.session === s) this.session = null;
+        // The capture thread was ended by force: quit so the device is released.
+        if (s.forcedStop) setTimeout(() => process.exit(0), 100);
       });
     } else if (cmd === "stop" || cmd === "cancel") {
       const s = this.session;

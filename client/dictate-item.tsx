@@ -8,7 +8,7 @@ const TITLES: Record<Phase, string> = {
   idle: "Live Dictation",
   loading: "Live Dictation: loading the model (press to cancel)",
   listening: "Live Dictation: listening (press to stop)",
-  finishing: "Live Dictation: finishing the last words",
+  finishing: "Live Dictation: finishing the last words (press to cancel)",
 };
 
 // A waveform, not a microphone, so it is not mistaken for Paseo's own dictation button.
@@ -75,11 +75,11 @@ export function createDictateItem(controller: DictationController) {
         title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}
         icon={recording ? RecordingIcon : mine ? ICONS[state.phase] : "AudioLines"}
         value={false}
-        disabled={!mine || state.phase === "finishing"}
+        disabled={!mine}
         onValueChange={() =>
           state.phase === "idle"
             ? controller.start(composer, owner)
-            : state.phase === "loading"
+            : state.phase === "loading" || state.phase === "finishing"
               ? controller.cancel()
               : controller.stop()
         }

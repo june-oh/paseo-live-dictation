@@ -81,13 +81,18 @@ function Download({ model, onDone }: { model: "nano" | "2b"; onDone: (error: str
   return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
 }
 
-function Setup({ engine, onDone }: { engine: Engine; onDone: (result: { ok: boolean; python?: string; message: string }) => void }) {
+function Setup({ engine, force, onDone }: { engine: Engine; force?: boolean; onDone: (result: { ok: boolean; python?: string; message: string }) => void }) {
   const [line, setLine] = useState("Starting…");
-  useSubscription(setupSubscription, {}, (event) => {
+  const state = useSubscription(setupSubscription, { force }, (event) => {
     if (event.type === "log") setLine(event.line);
     else if (event.type === "done") onDone({ ok: true, python: event.python, message: engine === "python" ? "Python is set up." : "The built-in engine is set up." });
     else onDone({ ok: false, message: event.message });
   });
+  // The connection dropped before an answer: say so instead of staying on the last log line.
+  const failed = state.status === "error" ? state.error.message : null;
+  useEffect(() => {
+    if (failed) onDone({ ok: false, message: `Setup stopped: ${failed}` });
+  }, [failed]);
   return <SettingsRow label={engine === "python" ? "Setting up Python" : "Setting up the built-in engine"} hint={line} />;
 }
 
@@ -98,6 +103,8 @@ export function createSettingsScreen(controller: DictationController) {
     const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
     const pythonInput = useRef<{ getText(): string } | null>(null);
     const [downloading, setDownloading] = useState<"nano" | "2b" | null>(null);
+    // The model the one-button install was pressed for; changing the select meanwhile does not move it.
+    const installFor = useRef<"nano" | "2b">("nano");
     // What the running setup was started for: the one-button install, or a reinstall.
     const [settingUp, setSettingUp] = useState<"download" | "reinstall" | null>(null);
     const [setupMessage, setSetupMessage] = useState<string | null>(null);
@@ -146,7 +153,7 @@ export function createSettingsScreen(controller: DictationController) {
               hint="Accuracy is the same on the CPU. Use Nano there: 2B falls behind while you speak."
               value={values.device}
               options={DEVICE_OPTIONS}
-              onValueChange={(device) => void save({ device: device as typeof values.device })}
+              onValueChange={(device) => void save({ device: device as typeof values.device }).then(() => status.refetch())}
             />
             <SettingsSelect
               label="Free memory"
@@ -161,7 +168,7 @@ export function createSettingsScreen(controller: DictationController) {
                 onDone={({ message, ok }) => {
                   setSettingUp(null);
                   setSetupMessage(message);
-                  if (ok) setDownloading(values.model);
+                  if (ok) setDownloading(installFor.current);
                   else void status.refetch();
                 }}
               />
@@ -195,6 +202,7 @@ export function createSettingsScreen(controller: DictationController) {
                 onPress={() => {
                   setDownloadError(null);
                   if (!needsEngine) return setDownloading(values.model);
+                  installFor.current = values.model;
                   setSetupMessage(null);
                   setSettingUp("download");
                 }}
@@ -215,6 +223,7 @@ export function createSettingsScreen(controller: DictationController) {
             {settingUp === "reinstall" ? (
               <Setup
                 engine={engine}
+                force
                 onDone={async ({ python, message }) => {
                   setSettingUp(null);
                   setSetupMessage(message);
@@ -281,7 +290,7 @@ export function createSettingsScreen(controller: DictationController) {
             <SettingsAction
               label={phase === "idle" ? "Speak into this computer's microphone" : phase === "listening" ? "Listening" : "Working…"}
               actionLabel={phase === "idle" ? "Start" : "Stop"}
-              disabled={phase === "loading" || phase === "finishing" || !cached}
+              disabled={phase === "loading" || phase === "finishing" || (phase === "idle" && !cached)}
               onPress={async () => {
                 setPreviewError(null);
                 if (phase !== "idle") return controller.stop();

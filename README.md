@@ -111,7 +111,16 @@ The microphone also closes by itself after a minute of silence, so a forgotten d
 
 The built-in engine runs the same streaming method as transcribe2-streaming, ported to JavaScript, with ONNX Runtime inside Paseo's own runtime. It needs no Python. The model files are Cohere Transcribe 2 exported to ONNX: half precision (fp16) for DirectML on Windows GPUs, full precision (fp32) for CPUs. The decoder keeps a key-value cache, so each new word costs one small step.
 
-On the same FLEURS clips, the ONNX export typed the same text as PyTorch. The tables in [Speed on a GPU and on a CPU](#speed-on-a-gpu-and-on-a-cpu) were measured with the Python engine.
+On the first 40 FLEURS dev clips per language, the ONNX export scored like PyTorch:
+
+| | Korean CER | English WER |
+|---|---|---|
+| Nano, PyTorch (CUDA) | 7.02% | 5.56% |
+| Nano, built-in (DirectML) | 7.07% | 5.43% |
+| 2B, PyTorch (CUDA) | 6.47% | 3.70% |
+| 2B, built-in (DirectML) | 6.47% | 3.83% |
+
+DirectML is slower than CUDA. On an RTX 4090, Nano decoded 498 s of Korean speech in 242 s, about twice as fast as speech. 2B took 469 s, close to the speed of speech, so its words can come a little later. With an NVIDIA GPU, the Python engine is faster for 2B. The tables in [Speed on a GPU and on a CPU](#speed-on-a-gpu-and-on-a-cpu) were measured with the Python engine.
 
 ### Settings
 

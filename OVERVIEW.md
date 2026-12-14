@@ -14,15 +14,17 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 
 ## What it runs and stores
 
-- It runs the Python executable you enter in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
+- It runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
+- The Set up button installs software, and only when you press it. It uses uv from your PATH, or downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv downloads Python 3.12 if needed, then installs PyTorch, transcribe2-streaming and sounddevice from PyPI and the PyTorch index. Every package has an exact version and SHA-256 hash. Everything goes into `~/.cache/paseo-live-dictation`. If you do not press Set up, nothing is installed.
 - It records the default microphone of the computer where the Paseo daemon runs.
 - The worker runs offline. Model files download only when you press Download in the settings.
 
 ## Setup
 
 - Run the Paseo daemon on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
-- Install Python 3.11 or newer with `transcribe2-streaming` and `sounddevice`. The README has the commands. A CUDA GPU is fastest. Without one, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
-- In the plugin settings, enter the path to that Python executable and press Check.
+- In the plugin settings, press Set up under Python. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU. You can also point the settings at your own Python 3.11+ environment with `transcribe2-streaming` and `sounddevice`; the README explains how.
+- A CUDA GPU is fastest. Without one, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
+- On Linux, the system needs the PortAudio library.
 - Download a model with the settings button. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
 
 ## Settings

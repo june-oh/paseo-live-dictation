@@ -1,9 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { setUpPython } from "./server/setup";
 import { downloadModel, WorkerHost } from "./server/worker-host";
 import {
   dictationSettings,
   downloadSubscription,
   listenSubscription,
+  setupSubscription,
   statusRpc,
   stopRpc,
   warmRpc,
@@ -132,6 +134,23 @@ export default function contribute(server: PluginServerContext) {
       await downloadModel(python, model, signal);
       await push({ type: "done" });
     } catch (err) {
+      await push({ type: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  server.handle(setupSubscription, async (_input, { push, signal }) => {
+    // Lines arrive faster than the client needs them; keep the order and drop nothing.
+    let sent: Promise<unknown> = Promise.resolve();
+    const log = (line: string) => {
+      sent = sent.then(() => push({ type: "log", line: line.slice(0, 300) })).catch(() => undefined);
+    };
+    try {
+      const python = await setUpPython(log, signal);
+      worker.dispose(); // the next press starts a worker with the new Python
+      await sent;
+      await push({ type: "done", python });
+    } catch (err) {
+      await sent;
       await push({ type: "error", message: err instanceof Error ? err.message : String(err) });
     }
   });

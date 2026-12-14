@@ -114,3 +114,15 @@ export const downloadSubscription = defineSubscription({
     z.object({ type: z.literal("error"), message: z.string() }),
   ]),
 });
+
+/** Creates a Python environment for the worker in the plugin's cache folder. Runs only on request. */
+export const setupSubscription = defineSubscription({
+  name: "dictation.setup",
+  input: z.object({}),
+  event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("log"), line: z.string() }),
+    // `python` is the new environment's executable; the client saves it in settings.
+    z.object({ type: z.literal("done"), python: z.string() }),
+    z.object({ type: z.literal("error"), message: z.string() }),
+  ]),
+});

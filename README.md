@@ -15,19 +15,31 @@ Live Dictation is a [Paseo](https://paseo.sh) plugin. Press its button in the co
 
 ## Quick start
 
-You need Python 3.11 or newer. A CUDA GPU is fastest. Without one, the plugin runs Nano on the CPU.
-
 ```bash
-python -m venv t2env
-t2env/bin/pip install transcribe2-streaming sounddevice   # Windows: t2env\Scripts\pip
 paseo plugin add git:june-oh/paseo-live-dictation
 ```
 
 Then open Settings → Plugins → Live Dictation:
 
-1. Enter the Python executable, for example `C:\t2env\Scripts\python.exe`, and press Check.
+1. Press **Set up** under Python. The plugin creates a Python environment in `~/.cache/paseo-live-dictation/env` and installs PyTorch, transcribe2-streaming and sounddevice. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU.
 2. Press Download. Nano is about 0.9 GB.
 3. Press the waveform button in the composer and speak.
+
+A CUDA GPU is fastest. Without one, the plugin runs Nano on the CPU. On Linux, sounddevice needs the system PortAudio library (for example `libportaudio2` on Ubuntu).
+
+<details>
+<summary>Set up Python yourself instead</summary>
+
+You need Python 3.11 or newer.
+
+```bash
+python -m venv t2env
+t2env/bin/pip install transcribe2-streaming sounddevice   # Windows: t2env\Scripts\pip
+```
+
+Enter the Python executable in the settings, for example `C:\t2env\Scripts\python.exe`, and press Check. If pip installs a CPU build of PyTorch, install a CUDA build first (see pytorch.org).
+
+</details>
 
 If Nano mishears you, switch to 2B · Accurate. It makes fewer mistakes, especially when you mix languages, and needs about 5 GB of GPU memory.
 
@@ -105,12 +117,11 @@ Settings also has **Try it**, which checks the microphone without touching a pro
 
 ### What the plugin runs and stores
 
-- It runs the Python executable you enter in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
+- **Set up** runs only when you press it. It uses `uv` from your PATH. Without one, it downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv then downloads Python 3.12 if needed and installs one hashed package lock from [`worker/requirements`](worker/requirements) with `--require-hashes`: a CUDA 12.8 build of PyTorch when `nvidia-smi` finds a GPU, a CPU build otherwise. Everything goes into `~/.cache/paseo-live-dictation`.
+- It runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
 - It records the default microphone of the computer where the Paseo daemon runs.
 - The worker runs with `HF_HUB_OFFLINE=1`. Model files download only when you press Download, from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
 - It sends nothing to a speech service.
-
-If pip installs a CPU build of PyTorch, install a CUDA build first (see pytorch.org).
 
 ### Limits
 

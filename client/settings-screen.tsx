@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Text } from "react-native";
-import { dictationSettings, downloadSubscription, LANGUAGES, MODEL_LABELS, MODELS, statusRpc } from "../shared/dictation";
+import { dictationSettings, downloadSubscription, LANGUAGES, MODEL_LABELS, MODELS, setupSubscription, statusRpc } from "../shared/dictation";
 import type { DictationController } from "./controller";
 import { LivePanel } from "./live-panel";
 
@@ -57,6 +57,16 @@ function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void 
   return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
 }
 
+function Setup({ onDone }: { onDone: (result: { python?: string; message: string }) => void }) {
+  const [line, setLine] = useState("Starting…");
+  useSubscription(setupSubscription, {}, (event) => {
+    if (event.type === "log") setLine(event.line);
+    else if (event.type === "done") onDone({ python: event.python, message: "Python is set up." });
+    else onDone({ message: event.message });
+  });
+  return <SettingsRow label="Setting up Python" hint={line} />;
+}
+
 export function createSettingsScreen(controller: DictationController) {
   return function SettingsScreen({ theme }: PluginSurfaceProps) {
     const settings = useSettings(dictationSettings);
@@ -64,6 +74,8 @@ export function createSettingsScreen(controller: DictationController) {
     const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
     const pythonInput = useRef<{ getText(): string } | null>(null);
     const [downloading, setDownloading] = useState<"nano" | "2b" | null>(null);
+    const [settingUp, setSettingUp] = useState(false);
+    const [setupMessage, setSetupMessage] = useState<string | null>(null);
     const [preview, setPreview] = useState("");
     const previewRef = useRef("");
     const live = useSyncExternalStore(controller.subscribe, controller.getState);
@@ -126,10 +138,34 @@ export function createSettingsScreen(controller: DictationController) {
 
         <SettingsSection title="Python">
           <SettingsCard>
+            {settingUp ? (
+              <Setup
+                onDone={async ({ python, message }) => {
+                  setSettingUp(false);
+                  setSetupMessage(message);
+                  if (python) await save({ python });
+                  void status.refetch();
+                }}
+              />
+            ) : (
+              <SettingsAction
+                label="Set up Python for me"
+                hint={
+                  setupMessage ??
+                  "Creates a Python environment in the plugin's cache folder and installs PyTorch, transcribe2-streaming and sounddevice. Uses uv, and downloads a pinned uv from GitHub if you do not have it. About 3 GB with an NVIDIA GPU. Nothing installs until you press this."
+                }
+                actionLabel={s?.ok ? "Reinstall" : "Set up"}
+                onPress={() => {
+                  setSetupMessage(null);
+                  setSettingUp(true);
+                }}
+              />
+            )}
             <SettingsInput
+              key={values.python}
               ref={pythonInput as never}
               label="Python executable"
-              hint="A Python 3.11+ environment with transcribe2-streaming and sounddevice installed. See the README."
+              hint="Filled in by Set up. Or enter your own Python 3.11+ environment with transcribe2-streaming and sounddevice. See the README."
               initialValue={values.python}
               placeholder="python"
               onChangeText={() => undefined}

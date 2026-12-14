@@ -4,11 +4,6 @@
 
 <p align="center"><b>See your prompt as you speak.</b><br>Talk to your agent, and the words land in the prompt while you are still talking.</p>
 
-<p align="center">
-  <a href="https://paseo.sh/plugins/june-oh/live-dictation"><img alt="Paseo plugin page" src="https://img.shields.io/badge/Paseo%20plugin%20page-30363D?style=for-the-badge"></a>
-  <a href="https://github.com/sponsors/june-oh"><img alt="Buy me a coffee (GitHub Sponsors)" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-30363D?style=for-the-badge&logo=githubsponsors&logoColor=EA4AAA"></a>
-</p>
-
 <p align="center"><img src="assets/screenshot.png" width="760" alt="Paseo composer with Live Dictation listening: a red listening row above the prompt and dictated words already in it"></p>
 
 Live Dictation is a [Paseo](https://paseo.sh) plugin, listed on the [Paseo plugin page](https://paseo.sh/plugins/june-oh/live-dictation). It does speech recognition (ASR) for voice prompts. Press its button in the composer and speak. Each word goes into the prompt as soon as it is final, so you can read along and send when the prompt says what you meant.

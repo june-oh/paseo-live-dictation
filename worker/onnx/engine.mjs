@@ -105,8 +105,19 @@ export async function loadModel(root, name, ep) {
   const precision = ep === "dml" ? "fp16" : "fp32";
   const tag = precision === "fp16" ? "_fp16" : "";
   const dir = `${root}/${name}-${precision}`;
-  const opts = { executionProviders: [ep], graphOptimizationLevel: "all", enableMemPattern: ep !== "dml", executionMode: "sequential" };
-  const cpu = { executionProviders: ["cpu"], graphOptimizationLevel: "all" };
+  // ONNX Runtime's CPU threads spin while they wait for work, which kept about nine cores busy
+  // between decoding steps. Without spinning they sleep. On a GPU, the few ops left on the CPU are
+  // small, so two threads are enough.
+  const noSpin = { session: { intra_op: { allow_spinning: "0" }, inter_op: { allow_spinning: "0" } } };
+  const opts = {
+    executionProviders: [ep],
+    graphOptimizationLevel: "all",
+    enableMemPattern: ep !== "dml",
+    executionMode: "sequential",
+    extra: noSpin,
+    ...(ep === "dml" ? { intraOpNumThreads: 2 } : {}),
+  };
+  const cpu = { executionProviders: ["cpu"], graphOptimizationLevel: "all", extra: noSpin, ...(ep === "dml" ? { intraOpNumThreads: 2 } : {}) };
   const meta = JSON.parse(readFileSync(`${root}/common/prompts.json`, "utf8"))[name];
   return {
     name,

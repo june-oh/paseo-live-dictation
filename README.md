@@ -5,8 +5,8 @@
 <p align="center"><b>See your prompt as you speak.</b><br>Talk to your agent, and the words land in the prompt while you are still talking.</p>
 
 <p align="center">
-  <a href="https://paseo.sh/plugins/june-oh/live-dictation"><img alt="Paseo plugin page" src="https://img.shields.io/badge/Paseo-plugin%20page-black"></a>
-  <a href="https://github.com/sponsors/june-oh"><img alt="Buy me a coffee on GitHub Sponsors" src="https://img.shields.io/badge/%E2%98%95%20Buy%20me%20a%20coffee-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white"></a>
+  <a href="https://paseo.sh/plugins/june-oh/live-dictation"><img alt="Paseo plugin page" src="https://img.shields.io/badge/Paseo%20plugin%20page-30363D?style=for-the-badge"></a>
+  <a href="https://github.com/sponsors/june-oh"><img alt="Buy me a coffee (GitHub Sponsors)" src="https://img.shields.io/badge/Buy%20me%20a%20coffee-30363D?style=for-the-badge&logo=githubsponsors&logoColor=EA4AAA"></a>
 </p>
 
 <p align="center"><img src="assets/screenshot.png" width="760" alt="Paseo composer with Live Dictation listening: a red listening row above the prompt and dictated words already in it"></p>

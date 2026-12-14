@@ -15,7 +15,7 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 ## What it runs and stores
 
 - The Set up button installs software, and only when you press it. Nothing is installed until then. Everything goes into `~/.cache/paseo-live-dictation`.
-- Built-in engine: Set up downloads onnxruntime-node 1.31.1, onnxruntime-common 1.31.1 and @picovoice/pvrecorder-node 1.2.9 from registry.npmjs.org, about 100 MB. Each tarball must match its npm integrity hash, and no install scripts run. The worker runs with Paseo's own executable. Model files come from one pinned Hugging Face revision of OHJS/transcribe2-onnx, and every file must match the SHA-256 listed in the plugin.
+- Built-in engine: Set up downloads onnxruntime-node 1.31.1, onnxruntime-common 1.31.1 and @picovoice/pvrecorder-node 1.2.9 from registry.npmjs.org, about 100 MB. Each tarball must match its npm integrity hash, and no install scripts run. The worker runs with Paseo's own executable. Model files come from one pinned Hugging Face revision of june-oh/transcribe2-onnx, and every file must match the SHA-256 listed in the plugin.
 - Python engine: it runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`. Set up uses uv from your PATH, or downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv downloads Python 3.12 if needed, then installs PyTorch, transcribe2-streaming and sounddevice from PyPI and the PyTorch index. Every package has an exact version and SHA-256 hash.
 - It records the default microphone of the computer where the Paseo daemon runs.
 - The worker runs offline. Model files download only when you press Download in the settings.

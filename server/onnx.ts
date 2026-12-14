@@ -36,8 +36,8 @@ const PACKAGES = [
 ];
 
 /** Where the model files come from. LIVE_DICTATION_ONNX_SOURCE (a URL or a folder) overrides it. */
-const MODEL_REPO = "OHJS/transcribe2-onnx";
-const MODEL_REVISION = "813b01a355114f584979e0fe547e2d48ff710faa";
+const MODEL_REPO = "june-oh/transcribe2-onnx";
+const MODEL_REVISION = "89d4ab892d6276334cedf69a97b818a434fad776";
 function modelSource(): string {
   return process.env.LIVE_DICTATION_ONNX_SOURCE || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}`;
 }

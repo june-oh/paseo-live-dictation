@@ -21,14 +21,18 @@ paseo plugin add git:june-oh/paseo-live-dictation
 
 Then open Settings → Plugins → Live Dictation:
 
-1. Press **Set up** under Python. The plugin creates a Python environment in `~/.cache/paseo-live-dictation/env` and installs PyTorch, transcribe2-streaming and sounddevice. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU.
-2. Press Download. Nano is about 0.9 GB.
+1. Press **Set up** under Engine. The built-in engine needs no Python: the plugin downloads ONNX Runtime and a microphone library from npm, about 100 MB, into `~/.cache/paseo-live-dictation/node`.
+2. Press Download. Nano is about 1.0 GB on a GPU and 2.1 GB on a CPU.
 3. Press the waveform button in the composer and speak.
 
-A CUDA GPU is fastest. Without one, the plugin runs Nano on the CPU. On Linux, sounddevice needs the system PortAudio library (for example `libportaudio2` on Ubuntu).
+On Windows, the built-in engine uses any GPU through DirectML. On Linux and macOS it runs Nano on the CPU.
 
 <details>
-<summary>Set up Python yourself instead</summary>
+<summary>Use the Python engine instead</summary>
+
+The Python engine runs PyTorch, which is fastest with an NVIDIA GPU, and also runs 2B on Linux. Choose **Python** under Engine and press **Set up**. The plugin creates a Python environment in `~/.cache/paseo-live-dictation/env` and installs PyTorch, transcribe2-streaming and sounddevice. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU. Then press Download: Nano is about 0.9 GB. On Linux, sounddevice needs the system PortAudio library (for example `libportaudio2` on Ubuntu).
+
+To use your own environment, you need Python 3.11 or newer.
 
 You need Python 3.11 or newer.
 
@@ -88,7 +92,7 @@ Use Nano on a CPU. Set **Run on** to CPU to keep a small GPU free.
 
 ### The first press, and freeing memory
 
-The first press starts a Python worker and loads the model into GPU memory. On an RTX 4090 with an NVMe disk, Nano is ready about 7 s after the press, and 2B about 6 s after that. A slower disk or GPU, or the first run after a reboot, takes longer. The listening row shows Starting until the model is ready. Later presses start at once, because the model stays loaded.
+The first press starts the speech worker and loads the model into GPU memory. With the Python engine on an RTX 4090 and an NVMe disk, Nano is ready about 7 s after the press, and 2B about 6 s after that. A slower disk or GPU, or the first run after a reboot, takes longer. The built-in engine loads Nano in about 3 s. The listening row shows Starting until the model is ready. Later presses start at once, because the model stays loaded.
 
 A loaded model holds memory even when you do not dictate. On that machine, Nano uses about 1.0 GB of GPU memory and 0.9 GB of RAM. Nano and 2B together use about 5.6 GB of GPU memory. Settings → Status shows what is loaded now.
 
@@ -98,29 +102,38 @@ The microphone also closes by itself after a minute of silence, so a forgotten d
 
 ### How it works
 
-1. The first press starts one Python worker on the Paseo daemon's computer. Nano loads first, so you can talk right away. If you chose 2B, it loads in the background, and the next dictation uses it.
+1. The first press starts one speech worker on the Paseo daemon's computer. Nano loads first, so you can talk right away. If you chose 2B, it loads in the background, and the next dictation uses it.
 2. The worker records the microphone in 0.1 s blocks and feeds them to transcribe2-streaming. Every 0.5 s it decodes the audio so far. The worker commits a word only after the model has moved past it, so text in the prompt never changes.
 3. The plugin sends each committed piece to the app. The first piece goes in at the cursor. Later pieces go right after the earlier ones, even if you moved the cursor.
 4. Stop decodes the last words and inserts them before the microphone closes.
+
+### The built-in engine
+
+The built-in engine runs the same streaming method as transcribe2-streaming, ported to JavaScript, with ONNX Runtime inside Paseo's own runtime. It needs no Python. The model files are Cohere Transcribe 2 exported to ONNX: half precision (fp16) for DirectML on Windows GPUs, full precision (fp32) for CPUs. The decoder keeps a key-value cache, so each new word costs one small step.
+
+On the same FLEURS clips, the ONNX export typed the same text as PyTorch. The tables in [Speed on a GPU and on a CPU](#speed-on-a-gpu-and-on-a-cpu) were measured with the Python engine.
 
 ### Settings
 
 | Setting | Choices |
 |---|---|
-| Model | Nano · Fast, or 2B · Accurate (download about 0.9 GB or 4.3 GB) |
+| Engine | Built-in (ONNX Runtime, no Python), or Python (PyTorch) |
+| Model | Nano · Fast, or 2B · Accurate (2B needs a GPU with the built-in engine) |
 | Language | Detect automatically, or one of English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Arabic |
 | Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
-| Run on | Auto (a CUDA GPU when there is one), or CPU |
+| Run on | Auto (the GPU when there is one: DirectML on Windows for the built-in engine, CUDA for Python), or CPU |
 | Free memory | After 10 minutes unused (default), 20 minutes, 1 hour, or never |
 
 Settings also has **Try it**, which checks the microphone without touching a prompt.
 
 ### What the plugin runs and stores
 
-- **Set up** runs only when you press it. It uses `uv` from your PATH. Without one, it downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv then downloads Python 3.12 if needed and installs one hashed package lock from [`worker/requirements`](worker/requirements) with `--require-hashes`: a CUDA 12.8 build of PyTorch when `nvidia-smi` finds a GPU, a CPU build otherwise. Everything goes into `~/.cache/paseo-live-dictation`.
-- It runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
+- **Set up** runs only when you press it, and installs only what the chosen engine needs.
+- Built-in engine: Set up downloads three pinned npm packages from registry.npmjs.org: onnxruntime-node 1.31.1 and onnxruntime-common 1.31.1 (MIT), and @picovoice/pvrecorder-node 1.2.9 (Apache-2.0) for the microphone. Each tarball must match its npm integrity hash. No install scripts run. They go into `~/.cache/paseo-live-dictation/node`, and the worker runs with Paseo's own executable (`ELECTRON_RUN_AS_NODE=1`). Download fetches the ONNX model files from one pinned Hugging Face revision of [june-oh/transcribe2-onnx](https://huggingface.co/june-oh/transcribe2-onnx). Every file must match the size and SHA-256 in [`worker/onnx/models.json`](worker/onnx/models.json).
+- Python engine: Set up uses `uv` from your PATH. Without one, it downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv then downloads Python 3.12 if needed and installs one hashed package lock from [`worker/requirements`](worker/requirements) with `--require-hashes`: a CUDA 12.8 build of PyTorch when `nvidia-smi` finds a GPU, a CPU build otherwise. Everything goes into `~/.cache/paseo-live-dictation`.
+- The Python engine runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
 - It records the default microphone of the computer where the Paseo daemon runs.
-- The worker runs with `HF_HUB_OFFLINE=1`. Model files download only when you press Download, from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
+- The Python worker runs with `HF_HUB_OFFLINE=1`. With either engine, model files download only when you press Download. The Python engine fetches them from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
 - It sends nothing to a speech service.
 
 ### Limits
@@ -135,13 +148,13 @@ Settings also has **Try it**, which checks the microphone without touching a pro
 
 ```bash
 npm install
-npm run embed-worker   # writes server/worker-source.ts from worker/worker.py
+npm run embed-worker   # writes server/worker-source.ts from worker/
 npm run typecheck
 paseo plugin add /path/to/this/folder
 paseo plugin logs live-dictation
 ```
 
-Paseo bundles the server code and cannot read files beside it. So the plugin embeds `worker/worker.py` as a string and writes it to a cache folder at run time.
+Paseo bundles the server code and cannot read files beside it. So the plugin embeds `worker/worker.py`, the built-in engine in `worker/onnx/` and the package locks as strings, and writes them to a cache folder at run time.
 
 ## Feedback
 

@@ -1,0 +1,102 @@
+{
+ "common": {
+  "features.onnx": {
+   "size": 32190,
+   "sha256": "4f0d775ed02ed027f8dbc4ec2913ff441ba26d541c083b5dd980da95a022ba79"
+  },
+  "features.onnx.data": {
+   "size": 137728,
+   "sha256": "46793747929a352974881a513a6cdb85d55c5e6f4b94c4a4b8acce5925961ecd"
+  },
+  "silero_vad.onnx": {
+   "size": 2204103,
+   "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+  },
+  "vocab.json": {
+   "size": 169399,
+   "sha256": "a2aee187518d09407f2ee09c01adbda6d0318226a6dd369894dac6c4bc5ce64d"
+  },
+  "prompts.json": {
+   "size": 6717,
+   "sha256": "5a945ab0582208d0a7b15fdb41e97265769533a0a3d828c03d4ea1f9746cdfb7"
+  }
+ },
+ "nano-fp16": {
+  "nano_encoder_fp16.onnx": {
+   "size": 5805406,
+   "sha256": "180327e41beed9254abe8355443172914f56711dd61d61eed1dadddfcac63aa8"
+  },
+  "nano_encoder_fp16.onnx.data": {
+   "size": 715541504,
+   "sha256": "87911acad69b375f843c23fc1a9949ce8a2e136329c1bdfea754096d54eed633"
+  },
+  "nano_first_fp16.onnx": {
+   "size": 1520610,
+   "sha256": "093132f46fb2357de93cec9d6c26fd596ed3f45a7ae57913af1cde381777d3cd"
+  },
+  "nano_first_fp16.onnx.data": {
+   "size": 169376000,
+   "sha256": "370d5f37e2d062e0f4d97321da09b5fa3feed1ca6786640d35b5b1e7b1455ff7"
+  },
+  "nano_step_fp16.onnx": {
+   "size": 1382353,
+   "sha256": "56322482185a401cb60719399d807be05170164aca601088963397ce8c555594"
+  },
+  "nano_step_fp16.onnx.data": {
+   "size": 151024896,
+   "sha256": "83628aae4db447dcae36b11676623a7c4ded5eb6749d1c8cbfbdb0a21b3b34ba"
+  }
+ },
+ "nano-fp32": {
+  "nano_encoder.onnx": {
+   "size": 5193355,
+   "sha256": "77181b7d4604fd2d0283d42df53465be6d1ff88a0986fcef381d0f57da56e6c3"
+  },
+  "nano_encoder.onnx.data": {
+   "size": 1431101440,
+   "sha256": "ac771b379b188cbc4982119bbd84b606a8472e8d26707504a5291386d0e5404b"
+  },
+  "nano_first.onnx": {
+   "size": 1353950,
+   "sha256": "30e5322e0e914e705e29bf0c628ff233c2ddefb90ccff6bfa11e3612e1167cf7"
+  },
+  "nano_first.onnx.data": {
+   "size": 338751744,
+   "sha256": "a719c30d73152294e998fce953a12f05bd89e9dafec544a978efaa0f01963e78"
+  },
+  "nano_step.onnx": {
+   "size": 1240555,
+   "sha256": "cecf158bd749a184a05b3ecc7d93f6597073fdcb8a3f764f0db9a390dc99d6bb"
+  },
+  "nano_step.onnx.data": {
+   "size": 302049536,
+   "sha256": "428a170f3c6485900f012e6efb880abf7a88455551840d772bd45f858d5ef793"
+  }
+ },
+ "2b-fp16": {
+  "2b_encoder_fp16.onnx": {
+   "size": 11422091,
+   "sha256": "beea33723e36078e11918db00eaa707e93fcaca2d6cca2306788956ff555c594"
+  },
+  "2b_encoder_fp16.onnx.data": {
+   "size": 3946892608,
+   "sha256": "bac328bdf2562915e5bf20c009cb0302b2ee7cd0eb3a6602a2d916fc7dcfe542"
+  },
+  "2b_first_fp16.onnx": {
+   "size": 2945924,
+   "sha256": "25bf5d5467cbd78e7d8a513abb532cc28f5e824df7630cba6f4510a782ad4d93"
+  },
+  "2b_first_fp16.onnx.data": {
+   "size": 304670976,
+   "sha256": "4e70720186b6a8eb9cf9272eda71ab833f90a336b6eaa37f3764857c7e616931"
+  },
+  "2b_step_fp16.onnx": {
+   "size": 2663887,
+   "sha256": "8663f0e6b095a756d938398309bec6f2fd405e8c1172ea8f92c2602f7ccc414d"
+  },
+  "2b_step_fp16.onnx.data": {
+   "size": 268493056,
+   "sha256": "a17b36675fe77311f9a6f127cb59d080a1f329c7c0253be482f96772b8823a35"
+  }
+ }
+}

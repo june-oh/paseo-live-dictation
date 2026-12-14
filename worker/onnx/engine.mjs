@@ -1,0 +1,331 @@
+// Streaming Cohere Transcribe 2 in Node with ONNX Runtime, for the Live Dictation built-in engine: a port of transcribe2_streaming.core.StreamingTranscriber
+// (AlignAtt with silence padding) plus the plugin worker's gray preview.
+import ort from "onnxruntime-node";
+import { readFileSync } from "node:fs";
+
+// Node 24 (Paseo's runtime) has Float16Array. onnxruntime-common then wraps float16 data in it, but the
+// 1.31 native binding reads such arrays as 0 bytes ("not enough space"). Without it, float16 tensors
+// stay Uint16Array, which the binding reads. onnxruntime-common checks lazily, so this runs in time.
+delete globalThis.Float16Array;
+ort.env.logLevel = "error";
+
+export const SR = 16000;
+const FRAME_S = 0.08;
+const SINK_S = 0.64;
+const TOKENS_PER_S = 15;
+const TOKENS_PER_STEP_S = 10;
+const PREVIEW_TOKENS = 12;
+export const LATENCY = { low: 0.32, balanced: 0.64, accurate: 1.28 };
+const REPLACEMENT = "�";
+
+/** SentencePiece decode: ▁ is a space, <0xNN> pieces are UTF-8 bytes, special tokens are skipped. */
+export class Tokenizer {
+  constructor(vocab, special) {
+    this.vocab = vocab;
+    this.special = new Set(special);
+    this.utf8 = new TextDecoder("utf-8");
+  }
+  isWordStart(id) {
+    return this.vocab[id].startsWith("▁");
+  }
+  decode(ids) {
+    const bytes = [];
+    for (const id of ids) {
+      if (this.special.has(id)) continue;
+      const piece = this.vocab[id];
+      const m = /^<0x([0-9A-F]{2})>$/.exec(piece);
+      if (m) bytes.push(parseInt(m[1], 16));
+      else bytes.push(...Buffer.from(piece.replaceAll("▁", " "), "utf8"));
+    }
+    let text = this.utf8.decode(Uint8Array.from(bytes));
+    if (text.startsWith(" ")) text = text.slice(1);
+    return text;
+  }
+}
+
+/** Causal Silero VAD gate: opens at the first 32 ms frame with speech, and stays open. */
+class Vad {
+  constructor(session) {
+    this.s = session;
+    this.reset();
+  }
+  reset() {
+    this.state = new Float32Array(2 * 128);
+    this.context = new Float32Array(64);
+    this.pos = 0;
+    this.open = false;
+  }
+  async update(audio, upto) {
+    while (!this.open && this.pos + 512 <= upto) {
+      const x = new Float32Array(576);
+      x.set(this.context, 0);
+      x.set(audio.subarray(this.pos, this.pos + 512), 64);
+      const out = await this.s.run({
+        input: new ort.Tensor("float32", x, [1, 576]),
+        state: new ort.Tensor("float32", this.state, [2, 1, 128]),
+        sr: new ort.Tensor("int64", BigInt64Array.from([16000n]), []),
+      });
+      this.state = Float32Array.from(out.stateN.data);
+      this.context = x.slice(512);
+      if (out.output.data[0] >= 0.5) this.open = true;
+      this.pos += 512;
+    }
+    return this.open;
+  }
+}
+
+/** Python's round(): halves go to the even neighbour. */
+function pyRound(x) {
+  const f = Math.floor(x), d = x - f;
+  if (d > 0.5) return f + 1;
+  if (d < 0.5) return f;
+  return f % 2 === 0 ? f : f + 1;
+}
+
+function concat(a, b) {
+  const out = new Float32Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+function argmax(data, from = 0, to = data.length) {
+  let best = from;
+  for (let i = from + 1; i < to; i++) if (data[i] > data[best]) best = i;
+  return best;
+}
+
+/**
+ * Loads one model from the plugin's model folder:
+ *   common/              features.onnx, silero_vad.onnx, vocab.json, prompts.json
+ *   <name>-<precision>/  <name>_encoder, <name>_first and <name>_step graphs (+ .data files)
+ * `ep` is "dml" (DirectML, Windows GPUs, fp16 weights) or "cpu" (fp32 weights).
+ */
+export async function loadModel(root, name, ep) {
+  const precision = ep === "dml" ? "fp16" : "fp32";
+  const tag = precision === "fp16" ? "_fp16" : "";
+  const dir = `${root}/${name}-${precision}`;
+  const opts = { executionProviders: [ep], graphOptimizationLevel: "all", enableMemPattern: ep !== "dml", executionMode: "sequential" };
+  const cpu = { executionProviders: ["cpu"], graphOptimizationLevel: "all" };
+  const meta = JSON.parse(readFileSync(`${root}/common/prompts.json`, "utf8"))[name];
+  return {
+    name,
+    device: ep === "dml" ? "gpu" : "cpu",
+    features: await ort.InferenceSession.create(`${root}/common/features.onnx`, cpu),
+    encoder: await ort.InferenceSession.create(`${dir}/${name}_encoder${tag}.onnx`, opts),
+    decoder: null,
+    first: await ort.InferenceSession.create(`${dir}/${name}_first${tag}.onnx`, opts),
+    step: await ort.InferenceSession.create(`${dir}/${name}_step${tag}.onnx`, opts),
+    vad: await ort.InferenceSession.create(`${root}/common/silero_vad.onnx`, { ...cpu, intraOpNumThreads: 1, interOpNumThreads: 1 }),
+    tokenizer: new Tokenizer(JSON.parse(readFileSync(`${root}/common/vocab.json`, "utf8")), meta.special),
+    prompts: meta.prompts,
+    eos: meta.eos,
+    async release() {
+      for (const s of [this.features, this.encoder, this.first, this.step, this.vad]) await s?.release?.();
+    },
+  };
+}
+
+export class StreamingTranscriber {
+  /** Changes language and latency for the next stream. */
+  configure(language, latency) {
+    this.prompt = this.m.prompts[language] ?? this.m.prompts.auto;
+    this.threshold = LATENCY[latency] ?? LATENCY.balanced;
+    this.thrFrames = pyRound(this.threshold / FRAME_S);
+    this.reset();
+  }
+
+  constructor(model, { language = "auto", latency = "balanced", step = 0.5, pad = 0.32, waitSteps = 2, maxWindow = 30, preview = true } = {}) {
+    this.m = model;
+    this.tok = model.tokenizer;
+    this.prompt = model.prompts[language] ?? model.prompts.auto;
+    this.threshold = LATENCY[latency];
+    this.thrFrames = pyRound(this.threshold / FRAME_S);
+    this.sinkFrames = pyRound(SINK_S / FRAME_S);
+    this.stepS = step;
+    this.pad = pad;
+    this.waitSteps = waitSteps;
+    this.maxWindow = maxWindow;
+    this.withPreview = preview;
+    this.vad = new Vad(model.vad);
+    this.reset();
+  }
+
+  reset() {
+    this.audio = new Float32Array(0);
+    this.offset = 0;
+    this.nextStep = 1;
+    this.speechSteps = 0;
+    this.committed = [];
+    this.frames = [];
+    this.doneText = [];
+    this.shown = "";
+    this.preview = [];
+    this.vad.reset();
+  }
+
+  get text() {
+    return this.join(this.committed);
+  }
+
+  join(tokens) {
+    let tail = this.tok.decode(tokens);
+    while (tail.endsWith(REPLACEMENT)) tail = tail.slice(0, -1);
+    tail = tail.trim();
+    return [...this.doneText, tail].filter(Boolean).join(" ");
+  }
+
+  previewText() {
+    if (!this.preview.length) return "";
+    const base = this.text;
+    const full = this.join([...this.committed, ...this.preview]);
+    return full.startsWith(base) ? full.slice(base.length) : "";
+  }
+
+  async encode(audio) {
+    const f = await this.m.features.run({ waveform: new ort.Tensor("float32", audio, [1, audio.length]) });
+    const { encoder_hidden: h } = await this.m.encoder.run({ input_features: f.input_features, attention_mask: f.attention_mask });
+    return [h, h.dims[1]];
+  }
+
+  /** One decoder call: the whole prefix the first time, then one token with the cached K/V. */
+  async next(feed, enc, state) {
+    if (!this.m.first) {
+      const out = await this.m.decoder.run({
+        decoder_input_ids: new ort.Tensor("int64", BigInt64Array.from(feed.map(BigInt)), [1, feed.length]),
+        encoder_hidden: enc,
+      });
+      return out;
+    }
+    if (!state.kv) {
+      const out = await this.m.first.run({
+        decoder_input_ids: new ort.Tensor("int64", BigInt64Array.from(feed.map(BigInt)), [1, feed.length]),
+        encoder_hidden: enc,
+      });
+      state.kv = {};
+      for (const [k, v] of Object.entries(out)) {
+        if (k.startsWith("present_")) state.kv[k.replace("present_", "past_")] = v;
+        else if (k.startsWith("cross_")) state.kv[k] = v;
+      }
+      return out;
+    }
+    const out = await this.m.step.run({
+      decoder_input_ids: new ort.Tensor("int64", BigInt64Array.from([BigInt(feed[feed.length - 1])]), [1, 1]),
+      // the step graph reads only the cached cross K/V; a 2-frame placeholder saves the projection
+      encoder_hidden: new ort.Tensor(enc.type, enc.type === "float16" ? new Uint16Array(2 * enc.dims[2]) : new Float32Array(2 * enc.dims[2]), [1, 2, enc.dims[2]]),
+      ...state.kv,
+    });
+    for (const [k, v] of Object.entries(out)) if (k.startsWith("present_")) state.kv[k.replace("present_", "past_")] = v;
+    return out;
+  }
+
+  async decode(enc, nFrames, maxNew, useStop) {
+    const feed = [...this.prompt, ...this.committed];
+    const toks = [], frames = [], preview = [];
+    const state = {};
+    let stopped = false;
+    for (;;) {
+      if (!stopped && toks.length >= Math.max(0, maxNew)) {
+        if (!useStop || !this.withPreview) break;
+        stopped = true;
+      }
+      if (stopped && preview.length >= PREVIEW_TOKENS) break;
+      const out = await this.next(feed, enc, state);
+      const tok = argmax(out.logits.data);
+      if (tok === this.m.eos) break;
+      feed.push(tok);
+      if (stopped) {
+        preview.push(tok);
+        continue;
+      }
+      const att = out.attention.data;
+      const sink = att.length > this.sinkFrames ? this.sinkFrames : Math.floor(att.length / 2);
+      const most = argmax(att, sink);
+      if (useStop && nFrames - (most + 1) < this.thrFrames) {
+        if (!this.withPreview) break;
+        stopped = true;
+        preview.push(tok);
+        continue;
+      }
+      toks.push(tok);
+      frames.push(most);
+    }
+    this.preview = useStop ? preview : [];
+    return [toks, frames];
+  }
+
+  slide() {
+    const starts = [];
+    this.committed.forEach((t, i) => this.tok.isWordStart(t) && starts.push(i));
+    const i = starts.length ? starts[starts.length - 1] : 0;
+    let cut, keep;
+    if (i > 0) {
+      cut = Math.max(0, this.frames[i] * FRAME_S - 0.32);
+      keep = [this.committed.slice(i), this.frames.slice(i)];
+      this.doneText.push(this.tok.decode(this.committed.slice(0, i)).trim());
+    } else if (this.committed.length) {
+      cut = (this.frames[this.frames.length - 1] + 1) * FRAME_S;
+      keep = [[], []];
+      this.doneText.push(this.tok.decode(this.committed).trim());
+    } else {
+      cut = this.audio.length / SR - 5.0;
+      keep = [[], []];
+    }
+    const n = Math.min(this.audio.length, Math.max(0, Math.trunc(cut * SR)));
+    const shift = pyRound(n / SR / FRAME_S);
+    this.audio = this.audio.slice(n);
+    this.offset += n;
+    this.committed = keep[0];
+    this.frames = keep[1].map((f) => Math.max(0, f - shift));
+  }
+
+  async run(final) {
+    const t0 = performance.now();
+    let x = this.audio;
+    if (this.pad && !final) x = concat(x, new Float32Array(Math.trunc(this.pad * SR)));
+    let [enc, n] = await this.encode(x);
+    if (this.pad && !final) n = Math.min(n, pyRound(this.audio.length / SR / FRAME_S));
+    const dur = this.audio.length / SR;
+    const budget = Math.trunc(TOKENS_PER_S * dur) + 10 - this.committed.length;
+    const [toks, frames] = final
+      ? await this.decode(enc, n, budget, false)
+      : await this.decode(enc, n, Math.min(budget, Math.max(1, Math.trunc(TOKENS_PER_STEP_S * this.stepS))), true);
+    this.committed.push(...toks);
+    this.frames.push(...frames);
+    let text = this.text;
+    if (!final && !text.startsWith(this.shown)) text = this.shown;
+    const added = text.startsWith(this.shown) ? text.slice(this.shown.length) : text;
+    this.shown = text;
+    return { time: (this.offset + this.audio.length) / SR, text, new: added, final, compute: (performance.now() - t0) / 1000 };
+  }
+
+  async push(audio) {
+    const updates = [];
+    let start = 0;
+    while (start < audio.length) {
+      const boundary = pyRound(this.nextStep * this.stepS * SR) - this.offset;
+      const take = Math.min(audio.length - start, Math.max(0, boundary - this.audio.length));
+      this.audio = concat(this.audio, audio.subarray(start, start + take));
+      start += take;
+      if (this.audio.length < boundary) break;
+      this.nextStep += 1;
+      if (!(await this.vad.update(this.audio, this.audio.length))) continue;
+      this.speechSteps += 1;
+      if (this.speechSteps < this.waitSteps) continue;
+      if (this.audio.length / SR > this.maxWindow) this.slide();
+      updates.push(await this.run(false));
+    }
+    return updates;
+  }
+
+  async finish() {
+    let upd;
+    if (this.audio.length === 0 && !this.committed.length) upd = { time: this.offset / SR, text: this.text, new: "", final: true, compute: 0 };
+    else {
+      if (this.audio.length / SR > this.maxWindow) this.slide();
+      upd = await this.run(true);
+    }
+    this.reset();
+    return upd;
+  }
+}

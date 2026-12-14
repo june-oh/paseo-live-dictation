@@ -1,0 +1,190 @@
+import { createHash } from "node:crypto";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { execCommand } from "@getpaseo/plugin/server";
+import { cacheDir } from "./setup";
+import { ONNX_ENGINE, ONNX_MODELS, ONNX_WORKER } from "./worker-source";
+
+/**
+ * The built-in engine: ONNX Runtime in Paseo's own Node runtime, so no Python is needed.
+ *
+ * Set up downloads three pinned npm packages from registry.npmjs.org and checks each tarball against
+ * its npm integrity hash. Install scripts never run; the packages already contain their native
+ * binaries (CPU and DirectML for ONNX Runtime). Model files come from one pinned Hugging Face
+ * revision, and every file must match the size and SHA-256 in worker/onnx/models.json.
+ */
+
+const PACKAGES = [
+  {
+    name: "onnxruntime-node",
+    version: "1.31.1",
+    integrity: "sha512-ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==",
+    url: "https://registry.npmjs.org/onnxruntime-node/-/onnxruntime-node-1.31.1.tgz",
+  },
+  {
+    name: "onnxruntime-common",
+    version: "1.31.1",
+    integrity: "sha512-F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==",
+    url: "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.31.1.tgz",
+  },
+  {
+    name: "@picovoice/pvrecorder-node",
+    version: "1.2.9",
+    integrity: "sha512-e398ue4G8YihrnnyTpnVePvOiBEM5+R4D+ChoyyeC8J8KFBMuhGrZwrdmpIPqDqCjCA+YqO2mFaicHstVhEpcg==",
+    url: "https://registry.npmjs.org/@picovoice/pvrecorder-node/-/pvrecorder-node-1.2.9.tgz",
+  },
+];
+
+/** Where the model files come from. LIVE_DICTATION_ONNX_SOURCE (a URL or a folder) overrides it. */
+const MODEL_REPO = "june-oh/transcribe2-onnx";
+const MODEL_REVISION = "main";
+function modelSource(): string {
+  return process.env.LIVE_DICTATION_ONNX_SOURCE || `https://huggingface.co/${MODEL_REPO}/resolve/${MODEL_REVISION}`;
+}
+
+type Manifest = Record<string, Record<string, { size: number; sha256: string }>>;
+const MANIFEST = JSON.parse(ONNX_MODELS) as Manifest;
+
+export const nodeDir = () => join(cacheDir(), "node");
+export const modelsDir = () => join(cacheDir(), "onnx");
+
+/** "dml" (DirectML on any Windows GPU) or "cpu". */
+export function onnxEp(device: string): "dml" | "cpu" {
+  return device !== "cpu" && process.platform === "win32" && process.arch === "x64" ? "dml" : "cpu";
+}
+
+/** The folders a model needs: the shared files, then the weights for this device. */
+export function modelGroups(model: string, device: string): string[] {
+  return ["common", `${model}-${onnxEp(device) === "dml" ? "fp16" : "fp32"}`];
+}
+
+export function onnxModelReady(model: string, device: string): boolean {
+  return modelGroups(model, device).every((g) => existsSync(join(modelsDir(), g, ".complete")));
+}
+
+export function onnxRuntimeReady(): boolean {
+  return PACKAGES.every((p) => {
+    try {
+      const pkg = JSON.parse(readFileSync(join(nodeDir(), "node_modules", p.name, "package.json"), "utf8"));
+      return pkg.version === p.version;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Writes the worker next to its node_modules, so Node finds the packages, and returns its path. */
+export function onnxWorkerPath(): string {
+  const dir = nodeDir();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "engine.mjs"), ONNX_ENGINE, "utf8");
+  const file = join(dir, "worker.mjs");
+  writeFileSync(file, ONNX_WORKER, "utf8");
+  return file;
+}
+
+const tar = () => (process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar");
+
+/** Installs the pinned packages into <cache>/node/node_modules. */
+export async function setUpOnnx(log: (line: string) => void, signal: AbortSignal): Promise<void> {
+  const modules = join(nodeDir(), "node_modules");
+  mkdirSync(modules, { recursive: true });
+  for (const p of PACKAGES) {
+    const dest = join(modules, p.name);
+    try {
+      if (JSON.parse(readFileSync(join(dest, "package.json"), "utf8")).version === p.version) {
+        log(`${p.name} ${p.version} is already installed.`);
+        continue;
+      }
+    } catch {
+      // not installed yet
+    }
+    log(`Downloading ${p.name} ${p.version} from npm…`);
+    const res = await fetch(p.url, { signal });
+    if (!res.ok) throw new Error(`Could not download ${p.name} (HTTP ${res.status}).`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const [algo, expected] = p.integrity.split("-", 2) as [string, string];
+    if (createHash(algo).update(bytes).digest("base64") !== expected) {
+      throw new Error(`The ${p.name} download failed its integrity check, so it was not used.`);
+    }
+    const archive = join(nodeDir(), `${p.name.replace("/", "-")}.tgz`);
+    writeFileSync(archive, bytes);
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dest, { recursive: true });
+    // npm tarballs keep everything under package/.
+    await execCommand(tar(), ["-xzf", archive, "-C", dest, "--strip-components=1"], { timeout: 300_000 });
+    rmSync(archive, { force: true });
+    log(`Installed ${p.name} ${p.version}.`);
+  }
+  onnxWorkerPath();
+}
+
+function sha256File(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const h = createHash("sha256");
+    createReadStream(path)
+      .on("data", (b) => h.update(b))
+      .on("end", () => resolve(h.digest("hex")))
+      .on("error", reject);
+  });
+}
+
+async function fetchFile(url: string, dest: string, size: number, sha256: string, log: (line: string) => void, signal: AbortSignal) {
+  const part = `${dest}.part`;
+  const h = createHash("sha256");
+  let got = 0;
+  let shown = -1;
+  const name = url.split("/").pop();
+  if (!/^https?:/.test(url)) {
+    // a local folder, for testing a release before it is uploaded
+    copyFileSync(url, part);
+    if ((await sha256File(part)) !== sha256) {
+      rmSync(part, { force: true });
+      throw new Error(`${name} failed its SHA-256 check, so it was not used.`);
+    }
+    renameSync(part, dest);
+    return;
+  }
+  const res = await fetch(url, { signal });
+  if (!res.ok || !res.body) throw new Error(`Could not download ${name} (HTTP ${res.status}).`);
+  const out = createWriteStream(part);
+  try {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      h.update(chunk);
+      got += chunk.length;
+      if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", () => r()));
+      const pct = Math.floor((got / size) * 10) * 10;
+      if (size > 50e6 && pct !== shown) {
+        shown = pct;
+        log(`${name}: ${pct}% of ${(size / 1e9).toFixed(1)} GB`);
+      }
+    }
+  } finally {
+    await new Promise<void>((r) => out.end(() => r()));
+  }
+  if (got !== size || h.digest("hex") !== sha256) {
+    rmSync(part, { force: true });
+    throw new Error(`${name} failed its SHA-256 check, so it was not used.`);
+  }
+  renameSync(part, dest);
+}
+
+/** Downloads one model's files for this device into <cache>/onnx, checking every hash. */
+export async function downloadOnnxModel(model: string, device: string, log: (line: string) => void, signal: AbortSignal) {
+  if (model === "2b" && onnxEp(device) !== "dml") throw new Error("2B runs only on a GPU with the built-in engine. Choose Nano.");
+  const source = modelSource();
+  for (const group of modelGroups(model, device)) {
+    const files = MANIFEST[group];
+    if (!files) throw new Error(`No ${group} files in this plugin version.`);
+    const dir = join(modelsDir(), group);
+    if (existsSync(join(dir, ".complete"))) continue;
+    mkdirSync(dir, { recursive: true });
+    for (const [file, { size, sha256 }] of Object.entries(files)) {
+      const dest = join(dir, file);
+      if (existsSync(dest) && statSync(dest).size === size) continue; // checked when it was written
+      log(`Downloading ${group}/${file}…`);
+      await fetchFile(`${source}/${group}/${file}`, dest, size, sha256, log, signal);
+    }
+    writeFileSync(join(dir, ".complete"), new Date().toISOString(), "utf8");
+  }
+}

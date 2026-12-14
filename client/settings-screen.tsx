@@ -10,14 +10,33 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Text } from "react-native";
-import { dictationSettings, downloadSubscription, LANGUAGES, MODEL_LABELS, MODELS, setupSubscription, statusRpc } from "../shared/dictation";
+import {
+  dictationSettings,
+  downloadSubscription,
+  type Engine,
+  LANGUAGES,
+  MODEL_LABELS,
+  MODELS,
+  resolveEngine,
+  setupSubscription,
+  statusRpc,
+} from "../shared/dictation";
 import type { DictationController } from "./controller";
 import { LivePanel } from "./live-panel";
 
-const MODEL_OPTIONS = MODELS.map((value) => ({
-  value,
-  label: `${MODEL_LABELS[value].label}: ${MODEL_LABELS[value].description} Download ${value === "nano" ? "0.9" : "4.3"} GB.`,
-}));
+const MODEL_OPTIONS = MODELS.map((value) => ({ value, label: `${MODEL_LABELS[value].label}: ${MODEL_LABELS[value].description}` }));
+
+const ENGINE_OPTIONS = [
+  { value: "builtin", label: "Built-in: ONNX Runtime inside Paseo, no Python needed" },
+  { value: "python", label: "Python: PyTorch, for CUDA GPUs and your own environment" },
+];
+
+/** Download size in GB for a model on this engine and device. */
+function downloadSize(engine: Engine, model: "nano" | "2b", gpu: boolean): string {
+  if (engine === "python") return model === "nano" ? "0.9" : "4.3";
+  if (model === "2b") return "4.5";
+  return gpu ? "1.0" : "2.1";
+}
 const LATENCY_OPTIONS = [
   { value: "low", label: "Low: words appear sooner" },
   { value: "balanced", label: "Balanced" },
@@ -51,20 +70,21 @@ function memoryText(s: { device?: string | null; loaded?: string[]; gpuBytes?: n
 function Download({ model, onDone }: { model: "nano" | "2b"; onDone: () => void }) {
   const [message, setMessage] = useState<string | null>(null);
   useSubscription(downloadSubscription, { model }, (event) => {
+    if (event.type === "progress") return setMessage(event.line);
     setMessage(event.type === "done" ? "Downloaded." : event.message);
     onDone();
   });
   return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
 }
 
-function Setup({ onDone }: { onDone: (result: { python?: string; message: string }) => void }) {
+function Setup({ engine, onDone }: { engine: Engine; onDone: (result: { python?: string; message: string }) => void }) {
   const [line, setLine] = useState("Starting…");
   useSubscription(setupSubscription, {}, (event) => {
     if (event.type === "log") setLine(event.line);
-    else if (event.type === "done") onDone({ python: event.python, message: "Python is set up." });
+    else if (event.type === "done") onDone({ python: event.python, message: engine === "python" ? "Python is set up." : "The built-in engine is set up." });
     else onDone({ message: event.message });
   });
-  return <SettingsRow label="Setting up Python" hint={line} />;
+  return <SettingsRow label={engine === "python" ? "Setting up Python" : "Setting up the built-in engine"} hint={line} />;
 }
 
 export function createSettingsScreen(controller: DictationController) {
@@ -90,6 +110,10 @@ export function createSettingsScreen(controller: DictationController) {
     const save = (patch: Partial<typeof values>) => settings.save({ ...values, ...patch }, settings.revision);
     const s = status.data;
     const cached = s?.models?.[values.model] === true;
+    const engine = resolveEngine(values);
+    const gpu = values.device !== "cpu" && (s?.cuda ?? true);
+    const size = downloadSize(engine, values.model, gpu);
+    const noBuiltin2b = engine === "builtin" && values.model === "2b" && s?.ok && !s.cuda;
 
     const sink = {
       get prompt() {
@@ -126,20 +150,36 @@ export function createSettingsScreen(controller: DictationController) {
               <Download model={downloading} onDone={() => { setDownloading(null); void status.refetch(); }} />
             ) : (
               <SettingsAction
-                label={cached ? "Model files are on this computer" : "Model files are not downloaded"}
-                hint={cached ? undefined : "Downloads the pinned model revision from Hugging Face (CohereLabs, Apache-2.0) into the Hugging Face cache. Nothing downloads until you press this."}
+                label={cached ? "Model files are on this computer" : noBuiltin2b ? "2B needs a GPU with the built-in engine" : "Model files are not downloaded"}
+                hint={
+                  cached
+                    ? undefined
+                    : noBuiltin2b
+                      ? "On the CPU, choose Nano, or use the Python engine."
+                      : engine === "python"
+                        ? `Downloads the pinned model revision from Hugging Face (CohereLabs, Apache-2.0) into the Hugging Face cache, ${size} GB. Nothing downloads until you press this.`
+                        : `Downloads ONNX files converted from Cohere Transcribe 2 (Apache-2.0) from one pinned Hugging Face revision, ${size} GB, and checks every file's SHA-256. Nothing downloads until you press this.`
+                }
                 actionLabel={cached ? "Downloaded" : "Download"}
-                disabled={cached || !s?.ok}
+                disabled={cached || !s?.ok || Boolean(noBuiltin2b)}
                 onPress={() => setDownloading(values.model)}
               />
             )}
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="Python">
+        <SettingsSection title="Engine">
           <SettingsCard>
+            <SettingsSelect
+              label="Engine"
+              hint="Both give the same words. Built-in needs no Python and uses any GPU on Windows through DirectML. Python needs an NVIDIA GPU for speed."
+              value={engine}
+              options={ENGINE_OPTIONS}
+              onValueChange={(next) => void save({ engine: next as Engine }).then(() => status.refetch())}
+            />
             {settingUp ? (
               <Setup
+                engine={engine}
                 onDone={async ({ python, message }) => {
                   setSettingUp(false);
                   setSetupMessage(message);
@@ -149,10 +189,12 @@ export function createSettingsScreen(controller: DictationController) {
               />
             ) : (
               <SettingsAction
-                label="Set up Python for me"
+                label={engine === "python" ? "Set up Python for me" : "Set up the built-in engine"}
                 hint={
                   setupMessage ??
-                  "Creates a Python environment in the plugin's cache folder and installs PyTorch, transcribe2-streaming and sounddevice. Uses uv, and downloads a pinned uv from GitHub if you do not have it. About 3 GB with an NVIDIA GPU. Nothing installs until you press this."
+                  (engine === "python"
+                    ? "Creates a Python environment in the plugin's cache folder and installs PyTorch, transcribe2-streaming and sounddevice. Uses uv, and downloads a pinned uv from GitHub if you do not have it. About 3 GB with an NVIDIA GPU. Nothing installs until you press this."
+                    : "Downloads ONNX Runtime and a microphone library (pvrecorder) from npm into the plugin's cache folder, about 100 MB. Each package is pinned and checked against its npm integrity hash, and no install scripts run. Nothing installs until you press this.")
                 }
                 actionLabel={s?.ok ? "Reinstall" : "Set up"}
                 onPress={() => {
@@ -161,6 +203,8 @@ export function createSettingsScreen(controller: DictationController) {
                 }}
               />
             )}
+            {engine === "python" ? (
+              <>
             <SettingsInput
               key={values.python}
               ref={pythonInput as never}
@@ -179,6 +223,8 @@ export function createSettingsScreen(controller: DictationController) {
                 await status.refetch();
               }}
             />
+              </>
+            ) : null}
             <SettingsRow
               label="Status"
               hint={
@@ -188,7 +234,7 @@ export function createSettingsScreen(controller: DictationController) {
                     ? String(status.error ?? "")
                     : !s.ok
                       ? s.message
-                      : `Python ${s.python}\n${s.cuda ? `GPU: ${s.gpu}` : "No CUDA GPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}\nIn memory: ${memoryText(s)}`
+                      : `${engine === "python" ? `Python ${s.python}` : s.python}\n${s.cuda ? `GPU: ${s.gpu}` : engine === "python" ? "No CUDA GPU: use Nano" : "CPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}\nIn memory: ${memoryText(s)}`
               }
               error={s && !s.ok ? "Not ready" : undefined}
             />
@@ -213,7 +259,7 @@ export function createSettingsScreen(controller: DictationController) {
                 }
               }}
             />
-            <SettingsRow label="Transcript" hint={preview || "Text appears here while you speak."} error={previewError ?? undefined} />
+            <SettingsRow label="Transcript" hint={preview || "Text appears here while you speak."} error={previewError ?? (phase === "idle" ? live.error : null) ?? undefined} />
             {phase !== "idle" && controller.isOwner(owner) ? <LivePanel state={live} theme={theme} /> : null}
           </SettingsCard>
         </SettingsSection>

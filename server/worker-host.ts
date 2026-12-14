@@ -4,9 +4,17 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
+import { modelsDir, onnxWorkerPath } from "./onnx";
 import { WORKER_SOURCE } from "./worker-source";
 
 export type WorkerEvent = { type: string; id?: string; [key: string]: unknown };
+
+/** How to start a worker: the Python one, or the built-in ONNX one in Paseo's own Node runtime. */
+export type Engine = { kind: "python"; python: string } | { kind: "builtin" };
+
+function engineKey(engine: Engine): string {
+  return engine.kind === "python" ? `python:${engine.python}` : "builtin";
+}
 
 function workerPath(): string {
   const dir = join(homedir(), ".cache", "paseo-live-dictation");
@@ -30,7 +38,7 @@ function pythonEnv(offline: boolean, device = "auto"): NodeJS.ProcessEnv {
 /** One long-lived Python process, so a model loads into GPU memory once. */
 export class WorkerHost {
   private child: ChildProcessWithoutNullStreams | null = null;
-  private python = "";
+  private key = "";
   private device = "auto";
 
   /** "auto" or "cpu". A change takes effect with the next worker, so a running one quits. */
@@ -75,18 +83,24 @@ export class WorkerHost {
     this.unloadTimer.unref?.();
   }
 
-  private start(python: string): ChildProcessWithoutNullStreams {
-    if (this.child && this.python === python) return this.child;
-    // A different Python replaces the worker: answer whatever the old one still owed.
-    this.failPending("The speech worker restarted with a different Python.");
+  private start(engine: Engine): ChildProcessWithoutNullStreams {
+    const key = engineKey(engine);
+    if (this.child && this.key === key) return this.child;
+    // A different engine replaces the worker: answer whatever the old one still owed.
+    this.failPending("The speech worker restarted with a different engine.");
     this.dispose();
-    const child = spawnProcess(python, ["-u", workerPath()], {
-      stdio: "pipe",
-      env: pythonEnv(true, this.device),
-      shell: false,
-    });
+    const [command, args, env] =
+      engine.kind === "python"
+        ? [engine.python, ["-u", workerPath()], pythonEnv(true, this.device)]
+        : [
+            // Paseo's own runtime: Electron acts as plain Node with ELECTRON_RUN_AS_NODE.
+            process.execPath,
+            [onnxWorkerPath()],
+            { ...process.env, ELECTRON_RUN_AS_NODE: "1", LIVE_DICTATION_DEVICE: this.device, LIVE_DICTATION_MODELS: modelsDir() },
+          ];
+    const child = spawnProcess(command, args, { stdio: "pipe", env, shell: false });
     this.child = child;
-    this.python = python;
+    this.key = key;
     this.stderrTail = [];
     createInterface({ input: child.stdout }).on("line", (line) => this.onLine(line));
     createInterface({ input: child.stderr }).on("line", (line) => {
@@ -99,7 +113,7 @@ export class WorkerHost {
       const detail = this.stderrTail.filter((l) => l.trim()).slice(-3).join("\n");
       this.failPending(detail ? `${message}\n${detail}` : message);
     };
-    child.on("error", (err) => fail(`Could not start ${python}: ${err.message}`));
+    child.on("error", (err) => fail(`Could not start ${command}: ${err.message}`));
     child.on("exit", (code) => fail(`The speech worker exited (code ${code}).`));
     return child;
   }
@@ -127,14 +141,14 @@ export class WorkerHost {
     if (event.id) this.sessions.get(event.id)?.(event);
   }
 
-  private send(python: string, command: Record<string, unknown>) {
-    this.start(python).stdin.write(JSON.stringify(command) + "\n");
+  private send(engine: Engine, command: Record<string, unknown>) {
+    this.start(engine).stdin.write(JSON.stringify(command) + "\n");
   }
 
-  status(python: string): Promise<WorkerEvent> {
+  status(engine: Engine): Promise<WorkerEvent> {
     return new Promise((resolve) => {
       try {
-        const child = this.start(python); // may replace the worker, so wait to queue until after
+        const child = this.start(engine); // may replace the worker, so wait to queue until after
         this.statusWaiters.push(resolve);
         child.stdin.write(JSON.stringify({ cmd: "status" }) + "\n");
       } catch (err) {
@@ -144,9 +158,9 @@ export class WorkerHost {
   }
 
   /** Starts a session; `onEvent` receives its events until `stopped`. */
-  listen(python: string, command: Record<string, unknown> & { id: string }, onEvent: (event: WorkerEvent) => void) {
+  listen(engine: Engine, command: Record<string, unknown> & { id: string }, onEvent: (event: WorkerEvent) => void) {
     if (this.sessions.size > 0) throw new Error("Dictation is already running.");
-    const child = this.start(python); // may replace the worker, so register the session after
+    const child = this.start(engine); // may replace the worker, so register the session after
     if (this.unloadTimer) clearTimeout(this.unloadTimer);
     this.unloadTimer = null;
     this.sessions.set(command.id, (event) => {
@@ -164,8 +178,8 @@ export class WorkerHost {
   }
 
   /** Loads models in the background, in order. */
-  warm(python: string, models: string[]) {
-    this.send(python, { cmd: "warm", models });
+  warm(engine: Engine, models: string[]) {
+    this.send(engine, { cmd: "warm", models });
   }
 
   stop(id: string, cancel = false): boolean {

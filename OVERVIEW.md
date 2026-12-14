@@ -6,7 +6,7 @@ Paseo's built-in dictation shows the text only after you stop talking, and in my
 
 ## How it works
 
-The button starts a Python process on the daemon's computer. It records that computer's default microphone and runs [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The plugin never rewrites text it has inserted.
+The button starts a speech worker on the daemon's computer. It records that computer's default microphone and runs the streaming method of [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The built-in engine runs it with ONNX Runtime inside Paseo, so it needs no Python. The Python engine runs the original PyTorch package. The plugin never rewrites text it has inserted.
 
 Audio and text stay on that computer. The plugin sends nothing to a speech service.
 
@@ -14,25 +14,27 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 
 ## What it runs and stores
 
-- It runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
-- The Set up button installs software, and only when you press it. It uses uv from your PATH, or downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv downloads Python 3.12 if needed, then installs PyTorch, transcribe2-streaming and sounddevice from PyPI and the PyTorch index. Every package has an exact version and SHA-256 hash. Everything goes into `~/.cache/paseo-live-dictation`. If you do not press Set up, nothing is installed.
+- The Set up button installs software, and only when you press it. Nothing is installed until then. Everything goes into `~/.cache/paseo-live-dictation`.
+- Built-in engine: Set up downloads onnxruntime-node 1.31.1, onnxruntime-common 1.31.1 and @picovoice/pvrecorder-node 1.2.9 from registry.npmjs.org, about 100 MB. Each tarball must match its npm integrity hash, and no install scripts run. The worker runs with Paseo's own executable. Model files come from one pinned Hugging Face revision of june-oh/transcribe2-onnx, and every file must match the SHA-256 listed in the plugin.
+- Python engine: it runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`. Set up uses uv from your PATH, or downloads uv 0.11.17 from GitHub (astral-sh/uv) and checks its SHA-256. uv downloads Python 3.12 if needed, then installs PyTorch, transcribe2-streaming and sounddevice from PyPI and the PyTorch index. Every package has an exact version and SHA-256 hash.
 - It records the default microphone of the computer where the Paseo daemon runs.
 - The worker runs offline. Model files download only when you press Download in the settings.
 
 ## Setup
 
 - Run the Paseo daemon on the computer you speak to. The button records that computer's microphone, so it is hidden in the iOS and Android apps.
-- In the plugin settings, press Set up under Python. It takes about a minute on a fast connection and downloads about 3 GB with an NVIDIA GPU. You can also point the settings at your own Python 3.11+ environment with `transcribe2-streaming` and `sounddevice`; the README explains how.
-- A CUDA GPU is fastest. Without one, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
-- On Linux, the system needs the PortAudio library.
-- Download a model with the settings button. Files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
+- In the plugin settings, press Set up under Engine. The built-in engine downloads about 100 MB and needs no Python.
+- On Windows, the built-in engine uses any GPU through DirectML. Elsewhere, or with Run on set to CPU, Nano runs on the CPU. Words then come a phrase at a time, about 1 to 1.5 s later, with the same accuracy.
+- Download a model with the settings button. With the built-in engine, Nano is about 1.0 GB on a GPU and 2.1 GB on a CPU, and 2B is about 4.5 GB and needs a GPU.
+- The Python engine is the other choice, for NVIDIA GPUs or your own environment. Its Set up takes about a minute and downloads about 3 GB with an NVIDIA GPU. On Linux it needs the PortAudio library. Its model files come from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision: about 0.9 GB for Nano and 4.3 GB for 2B.
 
 ## Settings
 
+- Engine: Built-in (ONNX Runtime, no Python) or Python (PyTorch). Both type the same words.
 - Model: Nano is faster. 2B is more accurate, especially with mixed languages, and needs about 5 GB of GPU memory. You can also switch from the model name in the listening row above the composer.
 - Language: Detect automatically, or one of the 14 languages the model supports (English, Korean, Japanese, Chinese, Vietnamese, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek and Arabic).
 - Latency: Low shows words sooner. Accurate waits longer and makes fewer errors.
-- Run on: Auto uses a CUDA GPU when there is one. CPU keeps the GPU free. Use Nano on a CPU, because 2B falls behind there.
+- Run on: Auto uses the GPU when there is one. CPU keeps the GPU free. Use Nano on a CPU, because 2B falls behind there.
 - Free memory: the worker quits and frees the model's memory after 10 minutes without dictation. You can choose 20 minutes, 1 hour or never. Status shows what is loaded and how much memory it uses.
 - Try it: speak into the microphone and see the transcript in settings, without touching a prompt.
 

@@ -8,6 +8,9 @@ export const LATENCIES = ["low", "balanced", "accurate"] as const;
 // The next press loads the model again. "never" keeps it loaded until Paseo closes.
 // Where the model runs. "auto" uses a CUDA GPU when there is one; "cpu" is for Macs and small GPUs.
 export const DEVICES = ["auto", "cpu"] as const;
+// "builtin" runs ONNX Runtime inside Paseo's own runtime; "python" runs the PyTorch worker.
+export const ENGINES = ["builtin", "python"] as const;
+export type Engine = (typeof ENGINES)[number];
 export const UNLOAD_AFTER = ["10", "20", "60", "never"] as const;
 
 export const MODEL_LABELS: Record<Model, { label: string; short: string; description: string }> = {
@@ -39,6 +42,9 @@ export const dictationSettings = defineSettings({
   scope: "host",
   version: 1,
   schema: z.object({
+    // Unset until the user picks one: then a Python already configured keeps working, and a new
+    // install starts on the built-in engine. See resolveEngine.
+    engine: z.enum(ENGINES).optional(),
     python: z.string().default("python"),
     model: z.enum(MODELS).default("nano"),
     language: z.string().default("auto"),
@@ -48,6 +54,10 @@ export const dictationSettings = defineSettings({
   }),
 });
 
+export function resolveEngine(values: { engine?: Engine; python: string }): Engine {
+  return values.engine ?? (values.python !== "python" ? "python" : "builtin");
+}
+
 export const statusRpc = defineRpc({
   name: "dictation.status",
   input: z.object({}),
@@ -55,6 +65,7 @@ export const statusRpc = defineRpc({
     ok: z.boolean(),
     message: z.string().optional(),
     python: z.string().optional(),
+    engine: z.enum(ENGINES).optional(),
     cuda: z.boolean().optional(),
     gpu: z.string().nullable().optional(),
     microphone: z.string().nullable().optional(),
@@ -110,19 +121,23 @@ export const downloadSubscription = defineSubscription({
   name: "dictation.download",
   input: z.object({ model: z.enum(MODELS) }),
   event: z.discriminatedUnion("type", [
+    z.object({ type: z.literal("progress"), line: z.string() }),
     z.object({ type: z.literal("done") }),
     z.object({ type: z.literal("error"), message: z.string() }),
   ]),
 });
 
-/** Creates a Python environment for the worker in the plugin's cache folder. Runs only on request. */
+/**
+ * Installs what the chosen engine needs, only on request: ONNX Runtime for the built-in engine, or a
+ * Python environment for the Python engine, both in the plugin's cache folder.
+ */
 export const setupSubscription = defineSubscription({
   name: "dictation.setup",
   input: z.object({}),
   event: z.discriminatedUnion("type", [
     z.object({ type: z.literal("log"), line: z.string() }),
-    // `python` is the new environment's executable; the client saves it in settings.
-    z.object({ type: z.literal("done"), python: z.string() }),
+    // `python` is the new environment's executable, which the client saves; absent for the built-in engine.
+    z.object({ type: z.literal("done"), python: z.string().optional() }),
     z.object({ type: z.literal("error"), message: z.string() }),
   ]),
 });

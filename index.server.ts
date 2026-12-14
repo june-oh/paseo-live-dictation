@@ -1,8 +1,10 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { downloadOnnxModel, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
 import { setUpPython } from "./server/setup";
-import { downloadModel, WorkerHost } from "./server/worker-host";
+import { downloadModel, type Engine, WorkerHost } from "./server/worker-host";
 import {
   dictationSettings,
+  resolveEngine,
   downloadSubscription,
   listenSubscription,
   setupSubscription,
@@ -19,7 +21,9 @@ export default function contribute(server: PluginServerContext) {
     const state = await settings.read();
     if (state.status !== "ready") throw new Error(`Invalid settings: ${state.error}`);
     worker.setDevice(state.values.device);
-    return state.values;
+    const kind = resolveEngine(state.values);
+    const engine: Engine = kind === "python" ? { kind, python: state.values.python } : { kind };
+    return { ...state.values, kind, engine };
   }
 
   // After the chosen idle time the worker quits, which frees the model's GPU memory and RAM.
@@ -29,15 +33,19 @@ export default function contribute(server: PluginServerContext) {
   }
 
   server.handle(statusRpc, async () => {
-    const { python } = await current();
+    const { engine, kind } = await current();
+    if (kind === "builtin" && !onnxRuntimeReady()) {
+      return { ok: false, engine: kind, message: "The built-in engine is not set up yet. Press Set up: it downloads ONNX Runtime (about 100 MB)." };
+    }
     // Checking the status should not start a worker that stays in memory.
     const wasRunning = worker.running;
-    const s = await worker.status(python);
+    const s = await worker.status(engine);
     if (wasRunning) void unloadLater().catch(() => undefined);
     else worker.quitIfIdle(30_000);
-    if (!s.package) return { ok: false, message: String(s.message ?? "The speech worker is not available.") };
+    if (!s.package) return { ok: false, engine: kind, message: String(s.message ?? "The speech worker is not available.") };
     return {
       ok: true,
+      engine: kind,
       python: `${s.python} (${s.executable})`,
       cuda: Boolean(s.cuda),
       gpu: (s.gpu as string | null) ?? null,
@@ -53,8 +61,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(stopRpc, ({ id }) => ({ ok: worker.stop(id) }));
 
   const warm = async () => {
-    const { python, model } = await current();
-    worker.warm(python, model === "nano" ? ["nano"] : ["nano", model]);
+    const { engine, model } = await current();
+    worker.warm(engine, model === "nano" ? ["nano"] : ["nano", model]);
     await unloadLater();
   };
   server.handle(warmRpc, async () => {
@@ -69,7 +77,7 @@ export default function contribute(server: PluginServerContext) {
   // The subscription stays open until the worker reports `stopped`, so the words decoded after
   // the user presses stop still reach the composer. Releasing the subscription cancels instead.
   server.handle(listenSubscription, async ({ id, path }, { push, signal }) => {
-    const { python, model, language, latency } = await current();
+    const { engine, model, language, latency } = await current();
     await new Promise<void>((resolve) => {
       // Events leave in order, and the subscription closes only after the last one has left.
       let sent: Promise<unknown> = Promise.resolve();
@@ -91,7 +99,7 @@ export default function contribute(server: PluginServerContext) {
       signal.addEventListener("abort", onAbort, { once: true });
       try {
         worker.listen(
-          python,
+          engine,
           { id, model, language, latency, source: path ? "file" : "mic", ...(path ? { path } : {}) },
           (event) => {
             if (event.type === "stopped") {
@@ -129,9 +137,17 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(downloadSubscription, async ({ model }, { push, signal }) => {
-    const { python } = await current();
+    const { engine, device } = await current();
     try {
-      await downloadModel(python, model, signal);
+      if (engine.kind === "python") await downloadModel(engine.python, model, signal);
+      else {
+        let sent: Promise<unknown> = Promise.resolve();
+        const log = (line: string) => {
+          sent = sent.then(() => push({ type: "progress", line })).catch(() => undefined);
+        };
+        await downloadOnnxModel(model, device, log, signal);
+        await sent;
+      }
       await push({ type: "done" });
     } catch (err) {
       await push({ type: "error", message: err instanceof Error ? err.message : String(err) });
@@ -145,10 +161,11 @@ export default function contribute(server: PluginServerContext) {
       sent = sent.then(() => push({ type: "log", line: line.slice(0, 300) })).catch(() => undefined);
     };
     try {
-      const python = await setUpPython(log, signal);
-      worker.dispose(); // the next press starts a worker with the new Python
+      const { kind } = await current();
+      const python = kind === "python" ? await setUpPython(log, signal) : (await setUpOnnx(log, signal), undefined);
+      worker.dispose(); // the next press starts a worker with what was just installed
       await sent;
-      await push({ type: "done", python });
+      await push({ type: "done", ...(python ? { python } : {}) });
     } catch (err) {
       await sent;
       await push({ type: "error", message: err instanceof Error ? err.message : String(err) });

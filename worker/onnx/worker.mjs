@@ -5,7 +5,9 @@
 // Commands and events: see worker/worker.py. Models live in LIVE_DICTATION_MODELS:
 //   common/.complete, nano-fp16/.complete, ... written by the plugin after every file's hash matched.
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
+import { Worker as Thread } from "node:worker_threads";
 import { loadModel, SR, StreamingTranscriber } from "./engine.mjs";
 
 const CHUNK = SR / 10;
@@ -107,6 +109,30 @@ function readWav(path) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The microphone is read on its own thread. pvrecorder keeps only a short ring buffer, and a long
+// decoding step or loading 2B can hold the main thread for seconds; read there, audio was dropped.
+// Frames wait in the message queue instead until the main thread takes them.
+const CAPTURE_THREAD = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { PvRecorder } = require(workerData.mod);
+const rec = new PvRecorder(512, -1, 200);
+let running = true;
+parentPort.on("message", (m) => { if (m === "stop") running = false; });
+(async () => {
+  rec.start();
+  try {
+    while (running) {
+      const frame = await rec.read();
+      parentPort.postMessage(frame, [frame.buffer]);
+    }
+  } finally {
+    rec.stop();
+    rec.release();
+  }
+  parentPort.postMessage("done");
+})().catch((err) => { throw err; });
+`;
+
 class Session {
   constructor(id, asr, source, path, idleStop, usage) {
     Object.assign(this, { id, asr, source, path, idleStop, usage });
@@ -136,28 +162,39 @@ class Session {
   }
 
   async captureMic() {
-    const PvRecorder = await recorderModule();
-    const rec = new PvRecorder(512, -1);
-    rec.start();
+    const mod = createRequire(import.meta.url).resolve("@picovoice/pvrecorder-node");
+    const thread = new Thread(CAPTURE_THREAD, { eval: true, workerData: { mod } });
     let buf = new Float32Array(0);
+    let tick;
     try {
-      const until = () => this.stopping && (this.cancelled || this.stopAt <= Date.now());
-      while (!until()) {
-        if (this.stopping && !this.stopAt) this.stopAt = Date.now() + 150; // the last block the driver holds
-        const frame = await rec.read();
-        const next = new Float32Array(buf.length + frame.length);
-        next.set(buf);
-        for (let i = 0; i < frame.length; i++) next[buf.length + i] = frame[i] / 32768;
-        buf = next;
-        while (buf.length >= CHUNK) {
-          this.put(buf.slice(0, CHUNK));
-          buf = buf.slice(CHUNK);
-        }
-      }
+      await new Promise((resolve, reject) => {
+        thread.on("message", (frame) => {
+          if (frame === "done") return resolve();
+          if (this.cancelled) return;
+          const next = new Float32Array(buf.length + frame.length);
+          next.set(buf);
+          for (let i = 0; i < frame.length; i++) next[buf.length + i] = frame[i] / 32768;
+          buf = next;
+          while (buf.length >= CHUNK) {
+            this.put(buf.slice(0, CHUNK));
+            buf = buf.slice(CHUNK);
+          }
+        });
+        thread.on("error", reject);
+        thread.on("exit", () => resolve());
+        tick = setInterval(() => {
+          if (!this.stopping) return;
+          if (!this.stopAt) this.stopAt = Date.now() + 150; // the last block the driver holds
+          if (this.cancelled || this.stopAt <= Date.now()) {
+            clearInterval(tick);
+            thread.postMessage("stop");
+          }
+        }, 20);
+      });
       if (buf.length && !this.cancelled) this.put(buf);
     } finally {
-      rec.stop();
-      rec.release();
+      clearInterval(tick);
+      void thread.terminate();
     }
   }
 

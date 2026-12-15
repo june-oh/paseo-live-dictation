@@ -4,7 +4,7 @@
 //
 // Commands and events: see worker/worker.py. Models live in LIVE_DICTATION_MODELS:
 //   common/.complete, nano-fp16/.complete, ... written by the plugin after every file's hash matched.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { Worker as Thread } from "node:worker_threads";
@@ -15,8 +15,21 @@ const LEVEL_STEP = SR / 20; // 50 ms of audio per waveform bar
 const IDLE_STOP_S = 60;
 const ROOT = process.env.LIVE_DICTATION_MODELS;
 
+// Whole lines go out with one synchronous write each. The capture thread writes waveform levels to
+// the same stdout on its own, so lines from the two threads must never split each other.
+function writeLine(line) {
+  const bytes = Buffer.from(line + "\n", "utf8");
+  for (let off = 0; off < bytes.length; ) {
+    try {
+      off += writeSync(1, bytes, off);
+    } catch (err) {
+      if (err.code !== "EAGAIN") throw err;
+    }
+  }
+}
+
 function emit(event) {
-  process.stdout.write(JSON.stringify(event) + "\n");
+  writeLine(JSON.stringify(event));
 }
 
 /** "dml" (DirectML) on Windows unless the user asked for the CPU; "cpu" elsewhere. */
@@ -127,10 +140,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The microphone is read on its own thread. pvrecorder keeps only a short ring buffer, and a long
 // decoding step or loading 2B can hold the main thread for seconds; read there, audio was dropped.
 // Frames wait in the message queue instead until the main thread takes them.
+//
+// The waveform levels are measured and written here too. The main thread's decoding steps block its
+// event loop (ONNX Runtime runs each step synchronously), so levels sent from there came in bursts.
 const CAPTURE_THREAD = `
 const { parentPort, workerData } = require("node:worker_threads");
+const { writeSync } = require("node:fs");
 const { PvRecorder } = require(workerData.mod);
 const rec = new PvRecorder(512, -1, 200);
+const STEP = workerData.levelStep;
+let sum = 0;
+let count = 0;
+function level(meanSquare) {
+  const db = 20 * Math.log10(Math.sqrt(meanSquare) + 1e-9);
+  return Math.round(Math.min(1, Math.max(0, (db + 60) / 50)) * 1000) / 1000;
+}
+function writeLine(line) {
+  const bytes = Buffer.from(line + "\\n", "utf8");
+  for (let off = 0; off < bytes.length; ) {
+    try { off += writeSync(1, bytes, off); } catch (err) { if (err.code !== "EAGAIN") throw err; }
+  }
+}
 let running = true;
 parentPort.on("message", (m) => { if (m === "stop") running = false; });
 (async () => {
@@ -138,6 +168,15 @@ parentPort.on("message", (m) => { if (m === "stop") running = false; });
   try {
     while (running) {
       const frame = await rec.read();
+      for (let i = 0; i < frame.length; i++) {
+        const x = frame[i] / 32768;
+        sum += x * x;
+        if (++count >= STEP) {
+          writeLine(JSON.stringify({ type: "level", id: workerData.id, value: level(sum / count) }));
+          sum = 0;
+          count = 0;
+        }
+      }
       parentPort.postMessage(frame, [frame.buffer]);
     }
   } finally {
@@ -178,12 +217,8 @@ class Session {
 
   async captureMic() {
     const mod = createRequire(import.meta.url).resolve("@picovoice/pvrecorder-node");
-    const thread = new Thread(CAPTURE_THREAD, { eval: true, workerData: { mod } });
+    const thread = new Thread(CAPTURE_THREAD, { eval: true, workerData: { mod, id: this.id, levelStep: LEVEL_STEP } });
     let buf = new Float32Array(0);
-    // Loudness leaves straight from the microphone, every LEVEL_STEP samples, so the waveform keeps
-    // moving while the decoder is busy. Tying it to decoding made the bars stall whenever words came.
-    let levelSum = 0;
-    let levelCount = 0;
     let tick;
     try {
       await new Promise((resolve, reject) => {
@@ -193,14 +228,7 @@ class Session {
           const next = new Float32Array(buf.length + frame.length);
           next.set(buf);
           for (let i = 0; i < frame.length; i++) {
-            const x = frame[i] / 32768;
-            next[buf.length + i] = x;
-            levelSum += x * x;
-            if (++levelCount >= LEVEL_STEP) {
-              emit({ type: "level", id: this.id, value: loudness(levelSum / levelCount) });
-              levelSum = 0;
-              levelCount = 0;
-            }
+            next[buf.length + i] = frame[i] / 32768;
           }
           buf = next;
           while (buf.length >= CHUNK) {

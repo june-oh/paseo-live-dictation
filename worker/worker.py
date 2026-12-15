@@ -17,7 +17,7 @@ Events
   {"type": "loading", "id"}, {"type": "started", "id", "model", "gpuBytes", "ramBytes"}
   {"type": "text", "id", "text": new committed text}
   {"type": "preview", "id", "text": gray guess past the committed text}
-  {"type": "level", "id", "value": microphone loudness 0..1, ten times a second}
+  {"type": "level", "id", "value": microphone loudness 0..1, twenty times a second}
   {"type": "notice", "id", "message"}
   {"type": "stopped", "id"}, {"type": "error", "id"?, "message"}
 
@@ -33,6 +33,7 @@ import time
 
 SR = 16000
 CHUNK = int(0.1 * SR)
+LEVEL_STEP = SR // 20  # 50 ms of audio per waveform bar
 _out_lock = threading.Lock()
 
 
@@ -172,7 +173,12 @@ class Session:
         import sounddevice as sd
 
         def on_audio(indata, frames, time_info, status_flags):
-            self.chunks.put(indata[:, 0].copy())
+            block = indata[:, 0].copy()
+            # Loudness leaves straight from the microphone, in 50 ms steps, so the waveform keeps
+            # moving while the model is busy. Tying it to decoding made the bars stall whenever words came.
+            for i in range(0, len(block), LEVEL_STEP):
+                emit({"type": "level", "id": self.id, "value": level(block[i:i + LEVEL_STEP])})
+            self.chunks.put(block)
 
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK, callback=on_audio):
             self.stopping.wait()
@@ -214,7 +220,8 @@ class Session:
                 if chunk is None or self.cancelled.is_set():
                     break
                 loudness = level(chunk)
-                emit({"type": "level", "id": self.id, "value": loudness})
+                if self.source != "mic":
+                    emit({"type": "level", "id": self.id, "value": loudness})
                 if loudness > 0.25:
                     last_sound = time.monotonic()
                 elif (self.source == "mic" and self.idle_stop is not None and not self.stopping.is_set()

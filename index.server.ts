@@ -108,13 +108,27 @@ export default function contribute(server: PluginServerContext) {
       const send = (event: Parameters<typeof push>[0]) => {
         sent = sent.then(() => push(event)).catch(() => undefined);
       };
-      // Loudness is only worth showing when fresh: skip a level while the previous one is in flight.
+      // Loudness goes out on its own path, so it never waits behind text. Only the newest value
+      // matters: while one level is in flight, the next one waits and newer ones replace it.
       let levelInFlight = false;
+      let pendingLevel: number | null = null;
+      let closed = false;
       const sendLevel = (value: number) => {
-        if (levelInFlight) return;
+        if (closed) return;
+        if (levelInFlight) {
+          pendingLevel = value;
+          return;
+        }
         levelInFlight = true;
-        send({ type: "level", value });
-        void sent.then(() => (levelInFlight = false));
+        void Promise.resolve()
+          .then(() => push({ type: "level", value }))
+          .catch(() => undefined)
+          .then(() => {
+            levelInFlight = false;
+            const next = pendingLevel;
+            pendingLevel = null;
+            if (next !== null) sendLevel(next);
+          });
       };
       const onAbort = () => {
         worker.stop(id, true);
@@ -127,6 +141,7 @@ export default function contribute(server: PluginServerContext) {
           { id, model, language, latency, source: "mic" },
           (event) => {
             if (event.type === "stopped") {
+              closed = true;
               signal.removeEventListener("abort", onAbort);
               void sent.then(() => resolve());
             } else if (event.type === "text") {

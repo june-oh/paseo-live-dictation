@@ -11,6 +11,7 @@ import { Worker as Thread } from "node:worker_threads";
 import { loadModel, SR, StreamingTranscriber } from "./engine.mjs";
 
 const CHUNK = SR / 10;
+const LEVEL_STEP = SR / 20; // 50 ms of audio per waveform bar
 const IDLE_STOP_S = 60;
 const ROOT = process.env.LIVE_DICTATION_MODELS;
 
@@ -69,12 +70,16 @@ async function status() {
   return info;
 }
 
+/** Loudness from 0 to 1 (-60 dBFS to -10 dBFS) for a mean square. */
+function loudness(meanSquare) {
+  const db = 20 * Math.log10(Math.sqrt(meanSquare) + 1e-9);
+  return Math.round(Math.min(1, Math.max(0, (db + 60) / 50)) * 1000) / 1000;
+}
+
 function level(block) {
   let s = 0;
   for (const x of block) s += x * x;
-  const rms = block.length ? Math.sqrt(s / block.length) : 0;
-  const db = 20 * Math.log10(rms + 1e-9);
-  return Math.round(Math.min(1, Math.max(0, (db + 60) / 50)) * 1000) / 1000;
+  return loudness(block.length ? s / block.length : 0);
 }
 
 const silenceText = (s) => (Math.round(s / 60) <= 1 ? "a minute" : `${Math.round(s / 60)} minutes`);
@@ -175,6 +180,10 @@ class Session {
     const mod = createRequire(import.meta.url).resolve("@picovoice/pvrecorder-node");
     const thread = new Thread(CAPTURE_THREAD, { eval: true, workerData: { mod } });
     let buf = new Float32Array(0);
+    // Loudness leaves straight from the microphone, every LEVEL_STEP samples, so the waveform keeps
+    // moving while the decoder is busy. Tying it to decoding made the bars stall whenever words came.
+    let levelSum = 0;
+    let levelCount = 0;
     let tick;
     try {
       await new Promise((resolve, reject) => {
@@ -183,7 +192,16 @@ class Session {
           if (this.cancelled) return;
           const next = new Float32Array(buf.length + frame.length);
           next.set(buf);
-          for (let i = 0; i < frame.length; i++) next[buf.length + i] = frame[i] / 32768;
+          for (let i = 0; i < frame.length; i++) {
+            const x = frame[i] / 32768;
+            next[buf.length + i] = x;
+            levelSum += x * x;
+            if (++levelCount >= LEVEL_STEP) {
+              emit({ type: "level", id: this.id, value: loudness(levelSum / levelCount) });
+              levelSum = 0;
+              levelCount = 0;
+            }
+          }
           buf = next;
           while (buf.length >= CHUNK) {
             this.put(buf.slice(0, CHUNK));
@@ -238,7 +256,7 @@ class Session {
         const chunk = await this.take();
         if (chunk === null || this.cancelled) break;
         const loud = level(chunk);
-        emit({ type: "level", id: this.id, value: loud });
+        if (this.source !== "mic") emit({ type: "level", id: this.id, value: loud });
         if (loud > 0.25) lastSound = Date.now();
         else if (this.source === "mic" && this.idleStop != null && !this.stopping && Date.now() - lastSound > this.idleStop * 1000) {
           emit({ type: "notice", id: this.id, message: `Stopped after ${silenceText(this.idleStop)} of silence.` });

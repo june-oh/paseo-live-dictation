@@ -99,6 +99,8 @@ All three typed the same sentence. On 20 Korean and 20 English FLEURS sentences,
 
 On the CPU, one decoding step takes 0.7 to 0.9 s, longer than the GPU's 0.5 s step. So the worker decodes every 1.5 s there, which keeps up with speech. A Mac would also run on the CPU, because the plugin does not use Apple's GPU (MPS) yet. Nobody has tested the plugin on a Mac so far. A CPU slower than this desktop's can fall behind.
 
+On the GPU, the built-in engine takes about 0.18 s per step with 2B and 0.10 s with Nano (RTX 4090, FLEURS Korean dev, median), so both keep up with speech.
+
 Use Nano on a CPU. Set **Run on** to CPU to keep a small GPU free.
 
 ### The first press, and freeing memory

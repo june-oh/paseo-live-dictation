@@ -203,7 +203,8 @@ export class StreamingTranscriber {
     // for that shape. The window grows every step, so each step rebuilt every kernel (about 0.35 s for
     // 2B). The features are padded to one fixed length instead, with the padding masked out, the way
     // the model's own feature extractor pads a batch; the output is cut back to the real frames.
-    if (t > ENCODER_FRAMES) {
+    // On the CPU the cost follows the length, so padding would only add work there.
+    if (this.m.device !== "gpu" || t > ENCODER_FRAMES) {
       const { encoder_hidden: h } = await this.m.encoder.run({ input_features: feats, attention_mask: mask });
       return [h, h.dims[1]];
     }
@@ -223,7 +224,7 @@ export class StreamingTranscriber {
 
   /** One encoder run at the fixed length, so the first real step does not pay for preparing it. */
   async warm() {
-    await this.encode(new Float32Array(SR));
+    if (this.m.device === "gpu") await this.encode(new Float32Array(SR));
   }
 
   /** One decoder call: the whole prefix the first time, then one token with the cached K/V. */

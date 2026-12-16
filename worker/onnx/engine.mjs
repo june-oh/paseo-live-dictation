@@ -15,6 +15,8 @@ const SINK_S = 0.64;
 const TOKENS_PER_S = 15;
 const TOKENS_PER_STEP_S = 10;
 const PREVIEW_TOKENS = 12;
+// Feature frames the encoder always gets: 31 s at 10 ms, room for the 30 s window and its padding.
+const ENCODER_FRAMES = 3101;
 export const LATENCY = { low: 0.32, balanced: 0.64, accurate: 1.28 };
 const REPLACEMENT = "�";
 
@@ -195,8 +197,33 @@ export class StreamingTranscriber {
 
   async encode(audio) {
     const f = await this.m.features.run({ waveform: new ort.Tensor("float32", audio, [1, audio.length]) });
-    const { encoder_hidden: h } = await this.m.encoder.run({ input_features: f.input_features, attention_mask: f.attention_mask });
-    return [h, h.dims[1]];
+    const { input_features: feats, attention_mask: mask } = f;
+    const t = feats.dims[1];
+    // DirectML prepares its kernels for the input shape of a session's first run and keeps them only
+    // for that shape. The window grows every step, so each step rebuilt every kernel (about 0.35 s for
+    // 2B). The features are padded to one fixed length instead, with the padding masked out, the way
+    // the model's own feature extractor pads a batch; the output is cut back to the real frames.
+    if (t > ENCODER_FRAMES) {
+      const { encoder_hidden: h } = await this.m.encoder.run({ input_features: feats, attention_mask: mask });
+      return [h, h.dims[1]];
+    }
+    const bins = feats.dims[2];
+    const data = new Float32Array(ENCODER_FRAMES * bins);
+    data.set(feats.data);
+    const keep = new Uint8Array(ENCODER_FRAMES);
+    keep.set(mask.data);
+    const { encoder_hidden: hp } = await this.m.encoder.run({
+      input_features: new ort.Tensor("float32", data, [1, ENCODER_FRAMES, bins]),
+      attention_mask: new ort.Tensor("bool", keep, [1, ENCODER_FRAMES]),
+    });
+    const frames = Math.floor((t - 1) / 8) + 1;
+    const h = new ort.Tensor(hp.type, hp.data.slice(0, frames * hp.dims[2]), [1, frames, hp.dims[2]]);
+    return [h, frames];
+  }
+
+  /** One encoder run at the fixed length, so the first real step does not pay for preparing it. */
+  async warm() {
+    await this.encode(new Float32Array(SR));
   }
 
   /** One decoder call: the whole prefix the first time, then one token with the cached K/V. */
@@ -310,7 +337,12 @@ export class StreamingTranscriber {
     return { time: (this.offset + this.audio.length) / SR, text, new: added, final, compute: (performance.now() - t0) / 1000 };
   }
 
-  async push(audio) {
+  /**
+   * Adds audio and runs one step at every step boundary it crosses. With `catchUp`, only the last
+   * boundary runs: when the decoder fell behind, the queued audio goes in at once and one step covers
+   * it, so the delay stops growing instead of every missed step running late.
+   */
+  async push(audio, { catchUp = false } = {}) {
     const updates = [];
     let start = 0;
     while (start < audio.length) {
@@ -320,6 +352,7 @@ export class StreamingTranscriber {
       start += take;
       if (this.audio.length < boundary) break;
       this.nextStep += 1;
+      if (catchUp && audio.length - start >= pyRound(this.stepS * SR)) continue;
       if (!(await this.vad.update(this.audio, this.audio.length))) continue;
       this.speechSteps += 1;
       if (this.speechSteps < this.waitSteps) continue;

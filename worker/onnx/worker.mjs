@@ -202,10 +202,23 @@ class Session {
     this.wake?.();
   }
 
+  /** The next block. From the microphone, every block waiting in the queue comes back joined. */
   async take() {
     while (!this.chunks.length) await new Promise((r) => (this.wake = r));
     this.wake = null;
-    return this.chunks.shift();
+    const first = this.chunks.shift();
+    if (first === null || this.source !== "mic") return first;
+    let n = 0;
+    while (n < this.chunks.length && this.chunks[n] !== null) n++;
+    if (!n) return first;
+    const parts = [first, ...this.chunks.splice(0, n)];
+    const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
   }
 
   stop(cancel) {
@@ -290,7 +303,8 @@ class Session {
           emit({ type: "notice", id: this.id, message: `Stopped after ${silenceText(this.idleStop)} of silence.` });
           this.stopping = true;
         }
-        const updates = await this.asr.push(chunk);
+        // A late step leaves audio queued; it goes in at once and only the last step boundary runs.
+        const updates = await this.asr.push(chunk, { catchUp: this.source === "mic" });
         for (const u of updates) if (u.new) emit({ type: "text", id: this.id, text: u.new });
         if (updates.length) {
           const preview = this.asr.previewText();
@@ -332,6 +346,9 @@ class Worker {
         .then((model) => {
           // On a CPU one step costs about a second with Nano, so a 1.5 s step keeps up with the speaker.
           const asr = new StreamingTranscriber(model, { step: ep === "dml" ? 0.5 : 1.5 });
+          return asr.warm().then(() => asr);
+        })
+        .then((asr) => {
           this.loaded.set(name, asr);
           emit({ type: "loaded", model: name });
           return asr;

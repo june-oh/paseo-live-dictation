@@ -33,6 +33,6 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "Live dictation in the Paseo composer with Cohere Transcribe 2, running on your own computer.",
+  "description": "Local, live speech-to-text (STT/ASR) voice dictation: words appear in the composer while you speak, with Cohere Transcribe 2 on your own computer.",
   "license": "Apache-2.0"
 }

@@ -9,6 +9,8 @@ export interface TextSink {
   insertText(text: string): void;
   /** Replaces the whole prompt. With it, dictated text stays where it started even if the cursor moves. */
   setPrompt?(text: string): void;
+  /** Puts the cursor in the composer; with `at`, the cursor goes to that offset. */
+  focus?(options?: { selection?: { start: number; end: number } }): Promise<void>;
 }
 
 /** Where `next` differs from `prev`: the changed range in `prev` and how much longer `next` is. */
@@ -148,6 +150,11 @@ export class DictationController {
     if (this.expected === null) {
       // First piece: at the cursor, where the user chose to start.
       this.expected = sink.prompt;
+      if (sink.focus) {
+        // Focus first so the text lands in this composer even if the user clicked elsewhere.
+        void sink.focus().catch(() => undefined).then(() => sink.insertText(text));
+        return;
+      }
       sink.insertText(text);
       return;
     }
@@ -161,6 +168,9 @@ export class DictationController {
     this.written.add(next);
     if (this.written.size > 50) this.written.delete(this.written.values().next().value as string);
     sink.setPrompt(next);
+    // Keep the cursor right after the dictated words, so the prompt keeps focus while speaking.
+    const at = this.anchor;
+    void sink.focus?.({ selection: { start: at, end: at } }).catch(() => undefined);
   }
 
   /** Resolves when the microphone is live; rejects with the reason it could not start. */
@@ -175,6 +185,8 @@ export class DictationController {
     this.expected = null;
     this.written.clear();
     this.queued = [];
+    // Dictation writes into this composer, so give it focus now: the first words go in at its cursor.
+    void sink.focus?.().catch(() => undefined);
     this.update({ ...IDLE, phase: "loading", lastLoadSeconds: this.state.lastLoadSeconds });
     let first = true;
     const pressedAt = Date.now();

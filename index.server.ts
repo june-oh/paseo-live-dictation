@@ -1,7 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { downloadOnnxModel, onnxEp, onnxModelReady, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
 import { SpeechServer } from "./server/endpoint";
-import { setUpPython } from "./server/setup";
+import { cacheDir, setUpPython } from "./server/setup";
+import { appendFile } from "node:fs/promises";
+import { join } from "node:path";
 import { downloadModel, type Engine, WorkerHost } from "./server/worker-host";
 import {
   dictationSettings,
@@ -96,8 +98,20 @@ export default function contribute(server: PluginServerContext) {
       const s = await current();
       if (s.engine.kind === "builtin" && !onnxRuntimeReady()) throw new Error("Not set up yet. Press Set up and download under Speech model.");
       const id = `http-${++jobs}`;
+      const used = { model: model ?? s.model, language: language ?? s.language };
+      const t0 = Date.now();
       try {
-        return await worker.transcribe(s.engine, { id, path, model: model ?? s.model, language: language ?? s.language });
+        const out = await worker.transcribe(s.engine, { id, path, ...used });
+        // The daemon log gets one line without the text; the text goes to a local file only when asked.
+        if (s.speechServerLog === "on") {
+          const line = { time: new Date().toISOString(), ...used, duration: out.duration ?? null, seconds: (Date.now() - t0) / 1000, detected: out.language ?? null, text: out.text };
+          appendFile(join(cacheDir(), "speech-server.log"), JSON.stringify(line) + "\n", "utf8").catch(() => undefined);
+        }
+        console.log(`live-dictation: speech server ${used.model} ${used.language}: ${(out.duration ?? 0).toFixed(1)} s of audio in ${((Date.now() - t0) / 1000).toFixed(2)} s, ${out.text.length} characters${out.language ? `, ${out.language}` : ""}`);
+        return out;
+      } catch (err) {
+        console.log(`live-dictation: speech server ${used.model} failed after ${((Date.now() - t0) / 1000).toFixed(2)} s: ${err instanceof Error ? err.message : String(err)}`);
+        throw err;
       } finally {
         void unloadLater().catch(() => undefined);
       }

@@ -53,6 +53,11 @@ const SPEECH_SERVER_OPTIONS = [
   { value: "on", label: "On: listen on 127.0.0.1" },
 ];
 
+const LOG_OPTIONS = [
+  { value: "off", label: "Off" },
+  { value: "on", label: "On: keep the text in a local file" },
+];
+
 const UNLOAD_OPTIONS = [
   { value: "10", label: "After 10 minutes unused" },
   { value: "20", label: "After 20 minutes unused" },
@@ -300,6 +305,13 @@ export function createSettingsScreen(controller: DictationController) {
               value={values.speechServer}
               options={SPEECH_SERVER_OPTIONS}
               onValueChange={(speechServer) => void save({ speechServer: speechServer as typeof values.speechServer }).then(() => status.refetch())}
+            />
+            <SettingsSelect
+              label="Log transcripts"
+              hint="Keeps the time, model, length and text of each request in speech-server.log in the plugin's cache folder (~/.cache/paseo-live-dictation). Nothing leaves this computer. The daemon log gets only the length and timing."
+              value={values.speechServerLog}
+              options={LOG_OPTIONS}
+              onValueChange={(speechServerLog) => void save({ speechServerLog: speechServerLog as typeof values.speechServerLog })}
             />
             <SettingsInput
               key={`port-${values.speechServerPort}`}

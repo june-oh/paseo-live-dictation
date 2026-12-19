@@ -55,6 +55,8 @@ export const dictationSettings = defineSettings({
     // OpenAI-compatible speech-to-text on 127.0.0.1 (server/endpoint.ts). Off until turned on.
     speechServer: z.enum(SPEECH_SERVER).catch("off").default("off"),
     speechServerPort: z.number().int().min(1024).max(65535).catch(8791).default(8791),
+    // Keeps each transcript in a local file (speech-server.log in the plugin cache). Off by default.
+    speechServerLog: z.enum(SPEECH_SERVER).catch("off").default("off"),
   }),
 });
 

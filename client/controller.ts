@@ -31,6 +31,8 @@ export interface DictationState {
   preview: string;
   /** Recent loudness values, oldest first, from 0 to 1. */
   levels: readonly number[];
+  /** Bars started so far; the waveform slides one bar to the left each time it grows. */
+  bars: number;
   /** The model actually listening, once started. */
   model: string | null;
   /** Seconds the last model load took in this app session, shown as the expected wait. */
@@ -54,6 +56,7 @@ const IDLE: DictationState = {
   committed: "",
   preview: "",
   levels: new Array(LEVELS).fill(0),
+  bars: 0,
   model: null,
   lastLoadSeconds: null,
   device: null,
@@ -258,7 +261,7 @@ export class DictationController {
               break;
             case "level":
               if (barFill % LEVELS_PER_BAR === 0) {
-                this.update({ levels: [...this.state.levels.slice(1), event.value] });
+                this.update({ levels: [...this.state.levels.slice(1), event.value], bars: this.state.bars + 1 });
               } else {
                 const levels = [...this.state.levels];
                 levels[levels.length - 1] = Math.max(levels[levels.length - 1], event.value);

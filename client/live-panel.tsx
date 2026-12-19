@@ -1,28 +1,50 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Pressable, Text, View } from "react-native";
+import { Animated, Easing, Pressable, Text, View } from "react-native";
 import { MODEL_LABELS } from "../shared/dictation";
 import type { DictationState } from "./controller";
 
 const BARS = 24;
 const HEIGHT = 16;
 
-function Waveform({ levels, color, live }: { levels: readonly number[]; color: string; live: boolean }) {
+const BAR_STEP = 4; // bar width 2 + gap 2
+// Loudness values are decibels mapped to 0..1 (-60 dBFS to -10 dBFS). Speech on a desk microphone
+// sits well below -10 dBFS, so loud speech never filled the row. The row is scaled to the loudest
+// value of the last few seconds instead, from a floor near -50 dBFS, the way a voice memo app
+// adjusts to the microphone. The floor of the scale keeps silence from being blown up.
+const FLOOR = 0.2; // -50 dBFS
+const MIN_PEAK = 0.5; // -35 dBFS
+
+function Waveform({ levels, bars, color, live }: { levels: readonly number[]; bars: number; color: string; live: boolean }) {
+  // Slide smoothly by one bar over the 100 ms each bar covers, instead of jumping 10 times a second.
+  const slide = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!live) return;
+    slide.setValue(BAR_STEP);
+    Animated.timing(slide, { toValue: 0, duration: 100, easing: Easing.linear, useNativeDriver: false }).start();
+  }, [bars, live, slide]);
+  const peak = Math.max(MIN_PEAK, ...levels);
+  const shown = levels.slice(-(BARS + 1));
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", height: HEIGHT, gap: 2 }}>
-      {levels.slice(-BARS).map((v, i) => (
-        <View
-          key={i}
-          style={{
-            width: 2,
-            // A resting floor keeps the shape readable in silence; the newest bars sit on the right.
-            height: live ? Math.max(3, Math.round(v * HEIGHT)) : 3,
-            borderRadius: 1,
-            backgroundColor: color,
-            opacity: 0.35 + 0.65 * (i / BARS),
-          }}
-        />
-      ))}
+    <View style={{ width: BARS * BAR_STEP, height: HEIGHT, overflow: "hidden" }}>
+      <Animated.View style={{ flexDirection: "row", alignItems: "center", height: HEIGHT, gap: 2, transform: [{ translateX: slide }], marginLeft: -BAR_STEP }}>
+        {shown.map((v, i) => {
+          const scaled = Math.min(1, Math.max(0, (v - FLOOR) / (peak - FLOOR)));
+          return (
+            <View
+              key={i}
+              style={{
+                width: 2,
+                // A resting floor keeps the shape readable in silence; the newest bars sit on the right.
+                height: live ? Math.max(3, Math.round(scaled * HEIGHT)) : 3,
+                borderRadius: 1,
+                backgroundColor: color,
+                opacity: 0.35 + 0.65 * (i / shown.length),
+              }}
+            />
+          );
+        })}
+      </Animated.View>
     </View>
   );
 }
@@ -181,7 +203,7 @@ export function LivePanel({
       }}
     >
       {listening ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.statusDanger }} /> : null}
-      <Waveform levels={state.levels} color={listening ? c.statusDanger : c.foregroundMuted} live={listening} />
+      <Waveform levels={state.levels} bars={state.bars} color={listening ? c.statusDanger : c.foregroundMuted} live={listening} />
       <Text style={{ fontSize: 12, color: listening ? c.statusDanger : c.foreground }}>{statusText(state)}</Text>
       {modelText && onPickModel ? (
         <Pressable

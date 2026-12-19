@@ -156,7 +156,7 @@ With **Speech server** on, the plugin answers `POST http://127.0.0.1:8791/v1/aud
 Paseo's own dictation can use it. Paseo's built-in dictation is the one that works in the iOS and Android apps, because the app sends the audio to the daemon. In Paseo's dictation settings, choose the OpenAI provider, set the base URL to `http://127.0.0.1:8791/v1`, and enter any API key. Phone dictation then runs on Transcribe 2 on this computer. Text appears after you stop, as with any batch provider.
 
 - It listens on 127.0.0.1 only. Requests from web pages are refused, and requests need an Authorization header (any key).
-- Each request adds one line to the daemon log: model, audio length and time taken, never the text. With **Log transcripts** on, the text also goes to `~/.cache/paseo-live-dictation/speech-server.log`, one JSON line per request.
+- Each request adds one line to the daemon log: model, audio length and time taken, never the text. With **Log transcripts** on, the text also goes to `~/.cache/paseo-live-dictation/speech-server.log`, one JSON line per request, and the received audio to `speech-server-audio` next to it (the newest 200 files).
 - The built-in engine reads WAV files. The Python engine also reads mp3 and other formats.
 - While a dictation runs here, it answers 503. Recordings are decoded one at a time.
 - To run the same endpoint on another computer, such as a GPU server, use `transcribe2-serve` from the [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming#openai-compatible-server) package.

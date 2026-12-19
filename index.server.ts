@@ -2,8 +2,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { downloadOnnxModel, onnxEp, onnxModelReady, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
 import { SpeechServer } from "./server/endpoint";
 import { cacheDir, setUpPython } from "./server/setup";
-import { appendFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, copyFile, mkdir, readdir, rm } from "node:fs/promises";
+import { extname, join } from "node:path";
 import { downloadModel, type Engine, WorkerHost } from "./server/worker-host";
 import {
   dictationSettings,
@@ -15,6 +15,23 @@ import {
   stopRpc,
   warmRpc,
 } from "./shared/dictation";
+
+const KEEP_AUDIO = 200; // newest recordings kept in speech-server-audio
+
+/** Copies a received recording into speech-server-audio and drops the oldest past KEEP_AUDIO. */
+async function keepAudio(path: string): Promise<string | null> {
+  try {
+    const dir = join(cacheDir(), "speech-server-audio");
+    await mkdir(dir, { recursive: true });
+    const name = `${new Date().toISOString().replace(/[:.]/g, "-")}${extname(path) || ".wav"}`;
+    await copyFile(path, join(dir, name));
+    const files = (await readdir(dir)).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - KEEP_AUDIO))) await rm(join(dir, old), { force: true });
+    return name;
+  } catch {
+    return null;
+  }
+}
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(dictationSettings);
@@ -100,11 +117,13 @@ export default function contribute(server: PluginServerContext) {
       const id = `http-${++jobs}`;
       const used = { model: model ?? s.model, language: language ?? s.language };
       const t0 = Date.now();
+      // With Log transcripts on, the received audio is kept too, to check what the client sent.
+      const audio = s.speechServerLog === "on" ? await keepAudio(path) : null;
       try {
         const out = await worker.transcribe(s.engine, { id, path, ...used });
         // The daemon log gets one line without the text; the text goes to a local file only when asked.
         if (s.speechServerLog === "on") {
-          const line = { time: new Date().toISOString(), ...used, duration: out.duration ?? null, seconds: (Date.now() - t0) / 1000, detected: out.language ?? null, text: out.text };
+          const line = { time: new Date().toISOString(), ...used, duration: out.duration ?? null, seconds: (Date.now() - t0) / 1000, detected: out.language ?? null, text: out.text, ...(audio ? { audio } : {}) };
           appendFile(join(cacheDir(), "speech-server.log"), JSON.stringify(line) + "\n", "utf8").catch(() => undefined);
         }
         console.log(`live-dictation: speech server ${used.model} ${used.language}: ${(out.duration ?? 0).toFixed(1)} s of audio in ${((Date.now() - t0) / 1000).toFixed(2)} s, ${out.text.length} characters${out.language ? `, ${out.language}` : ""}`);

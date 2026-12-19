@@ -308,7 +308,7 @@ export function createSettingsScreen(controller: DictationController) {
             />
             <SettingsSelect
               label="Log transcripts"
-              hint="Keeps the time, model, length and text of each request in speech-server.log in the plugin's cache folder (~/.cache/paseo-live-dictation). Nothing leaves this computer. The daemon log gets only the length and timing."
+              hint="Keeps the time, model, length and text of each request in speech-server.log, and the received audio (the newest 200) in speech-server-audio, both in the plugin's cache folder (~/.cache/paseo-live-dictation). Nothing leaves this computer. The daemon log gets only the length and timing."
               value={values.speechServerLog}
               options={LOG_OPTIONS}
               onValueChange={(speechServerLog) => void save({ speechServerLog: speechServerLog as typeof values.speechServerLog })}

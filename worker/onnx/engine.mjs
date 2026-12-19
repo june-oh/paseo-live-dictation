@@ -324,7 +324,11 @@ export class StreamingTranscriber {
     this.frames = keep[1].map((f) => Math.max(0, f - shift));
   }
 
-  async run(final) {
+  /**
+   * One decoding step. `covered` is how many steps of audio arrived since the last one: a late step
+   * may commit that many steps' worth of words, so the text catches up instead of trailing behind.
+   */
+  async run(final, covered = 1) {
     const t0 = performance.now();
     let x = this.audio;
     if (this.pad && !final) x = concat(x, new Float32Array(Math.trunc(this.pad * SR)));
@@ -335,7 +339,7 @@ export class StreamingTranscriber {
     const hold = !final && this.autoLanguage && !this.committed.length && !this.doneText.length && this.speechSteps * this.stepS < AUTO_HOLD_S;
     const [toks, frames] = final
       ? await this.decode(enc, n, budget, false)
-      : await this.decode(enc, n, hold ? 0 : Math.min(budget, Math.max(1, Math.trunc(TOKENS_PER_STEP_S * this.stepS))), true);
+      : await this.decode(enc, n, hold ? 0 : Math.min(budget, Math.max(1, Math.trunc(TOKENS_PER_STEP_S * this.stepS * covered))), true);
     this.committed.push(...toks);
     this.frames.push(...frames);
     let text = this.text;
@@ -353,6 +357,7 @@ export class StreamingTranscriber {
   async push(audio, { catchUp = false } = {}) {
     const updates = [];
     let start = 0;
+    let skipped = 0;
     while (start < audio.length) {
       const boundary = pyRound(this.nextStep * this.stepS * SR) - this.offset;
       const take = Math.min(audio.length - start, Math.max(0, boundary - this.audio.length));
@@ -360,12 +365,18 @@ export class StreamingTranscriber {
       start += take;
       if (this.audio.length < boundary) break;
       this.nextStep += 1;
-      if (catchUp && audio.length - start >= pyRound(this.stepS * SR)) continue;
+      if (catchUp && audio.length - start >= pyRound(this.stepS * SR)) {
+        skipped += 1;
+        continue;
+      }
+      // The steps skipped while catching up count too: their audio is in this step.
+      const covered = 1 + skipped;
+      skipped = 0;
       if (!(await this.vad.update(this.audio, this.audio.length))) continue;
-      this.speechSteps += 1;
+      this.speechSteps += covered;
       if (this.speechSteps < this.waitSteps) continue;
       if (this.audio.length / SR > this.maxWindow) this.slide();
-      updates.push(await this.run(false));
+      updates.push(await this.run(false, covered));
     }
     return updates;
   }

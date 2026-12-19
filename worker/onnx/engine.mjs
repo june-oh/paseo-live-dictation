@@ -28,6 +28,28 @@ const SENTENCE_END = /[.?!。？！]/g;
 const SENTENCE_TAIL_S = 0.3; // audio kept after the last word of a sentence
 export const LATENCY = { low: 0.32, balanced: 0.64, accurate: 1.28 };
 const REPLACEMENT = "�";
+// A revision decodes one sentence with no text before it, so in auto language a breath or an "um"
+// can come back as Chinese or Japanese. It decodes in the language most of the session is written in
+// instead, which also turns a sentence that streaming got in the wrong script back into that language.
+const SCRIPTS = { ko: /[\uac00-\ud7a3]/g, ja: /[\u3040-\u30ff]/g, zh: /[\u4e00-\u9fff]/g };
+function count(text, lang) {
+  return (text.match(SCRIPTS[lang]) || []).length;
+}
+/** "ko", "ja" or "zh" when that script makes up most of the CJK text, else null. */
+function sessionLanguage(text) {
+  const ko = count(text, "ko"), ja = count(text, "ja"), zh = count(text, "zh");
+  if (ko > ja + zh) return "ko";
+  if (ja && ja + zh > ko) return "ja"; // Japanese mixes kana with Chinese characters
+  if (zh > ko) return "zh";
+  return null;
+}
+/** True when the new text brings in a CJK script that neither the old text nor the session uses. */
+function addsScript(old, fresh, lang) {
+  const allowed = new Set(Object.keys(SCRIPTS).filter((k) => count(old, k) > 0));
+  if (lang) allowed.add(lang);
+  if (lang === "ja") allowed.add("zh");
+  return Object.keys(SCRIPTS).some((k) => count(fresh, k) > 0 && !allowed.has(k));
+}
 
 /** SentencePiece decode: ▁ is a space, <0xNN> pieces are UTF-8 bytes, special tokens are skipped. */
 export class Tokenizer {
@@ -36,6 +58,45 @@ export class Tokenizer {
     this.special = new Set(special);
     this.utf8 = new TextDecoder("utf-8");
   }
+  /**
+   * For each token, the script it writes: 0 Latin, digits, punctuation and special tokens; 1 Hangul;
+   * 2 kana; 3 Chinese characters; 4 other scripts (Cyrillic, Greek, Arabic, Thai...); 5 a UTF-8 lead
+   * byte of the U+3000 block (CJK punctuation and kana). Byte tokens count by their lead byte.
+   */
+  scripts() {
+    if (this._scripts) return this._scripts;
+    const out = new Uint8Array(this.vocab.length);
+    this.vocab.forEach((piece, id) => {
+      if (this.special.has(id)) return;
+      const m = /^<0x([0-9A-F]{2})>$/.exec(piece);
+      if (m) {
+        const b = parseInt(m[1], 16);
+        if (b >= 0xea && b <= 0xed) out[id] = 1;
+        else if (b === 0xe3) out[id] = 5;
+        else if (b >= 0xe4 && b <= 0xe9) out[id] = 3;
+        else if ((b >= 0xce && b <= 0xdf) || b === 0xe0) out[id] = 4;
+        return;
+      }
+      if (/[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]/.test(piece)) out[id] = 1;
+      else if (/[\u3040-\u30ff]/.test(piece)) out[id] = 2;
+      else if (/[\u3400-\u9fff\uf900-\ufaff]/.test(piece)) out[id] = 3;
+      else if (/[\u0370-\u03ff\u0400-\u04ff\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f]/.test(piece)) out[id] = 4;
+    });
+    return (this._scripts = out);
+  }
+
+  /** Tokens to leave out when the speech is in `lang` and English: the other languages' scripts. */
+  banned(lang) {
+    this._banned ??= {};
+    if (this._banned[lang]) return this._banned[lang];
+    const off = { ko: [2, 3, 4, 5], ja: [1, 4], zh: [1, 2, 4] }[lang];
+    if (!off) return null;
+    const sc = this.scripts();
+    const ids = [];
+    sc.forEach((k, id) => off.includes(k) && ids.push(id));
+    return (this._banned[lang] = Int32Array.from(ids));
+  }
+
   isWordStart(id) {
     return this.vocab[id].startsWith("▁");
   }
@@ -151,6 +212,7 @@ export async function loadModel(root, name, ep) {
 export class StreamingTranscriber {
   /** Changes language and latency for the next stream. */
   configure(language, latency) {
+    this.language = language;
     this.prompt = this.m.prompts[language] ?? this.m.prompts.auto;
     this.autoLanguage = !this.m.prompts[language] || language === "auto";
     this.threshold = LATENCY[latency] ?? LATENCY.balanced;
@@ -161,6 +223,7 @@ export class StreamingTranscriber {
   constructor(model, { language = "auto", latency = "balanced", step = 0.5, pad = 0.32, waitSteps = 2, maxWindow = 30, preview = true, revise = true } = {}) {
     this.m = model;
     this.tok = model.tokenizer;
+    this.language = language;
     this.prompt = model.prompts[language] ?? model.prompts.auto;
     this.autoLanguage = !model.prompts[language] || language === "auto";
     this.threshold = LATENCY[latency];
@@ -173,6 +236,7 @@ export class StreamingTranscriber {
     this.withPreview = preview;
     this.revise = revise;
     this.vad = new Vad(model.vad);
+    this.usual = null; // "ko", "ja" or "zh": the language earlier auto sessions were spoken in
     this.reset();
   }
 
@@ -188,6 +252,12 @@ export class StreamingTranscriber {
     this.preview = [];
     this.sentStart = 0; // absolute sample where the open sentence starts
     this.sentText = 0; // where it starts in this.shown
+    // Only one language's script and English can be written: someone speaking Korean may say
+    // "useEffect" but not a Chinese word, which is what a breath or an "um" came out as. A chosen
+    // language locks from the start. In auto language the lock is the language of earlier sessions
+    // (`usual`): the first words of a session are too short to tell the language from, and a wrong
+    // lock (Japanese on Korean speech) turns everything after it into nonsense.
+    this.lock = ["ko", "ja", "zh"].includes(this.language) ? this.language : this.autoLanguage ? this.usual ?? null : null;
     this.vad.reset();
   }
 
@@ -284,7 +354,10 @@ export class StreamingTranscriber {
       }
       if (stopped && preview.length >= PREVIEW_TOKENS) break;
       const out = await this.next(feed, enc, state);
-      const tok = argmax(out.logits.data);
+      const logits = out.logits.data;
+      const ban = this.lock && logits instanceof Float32Array ? this.tok.banned(this.lock) : null;
+      if (ban) for (const id of ban) logits[id] = -Infinity;
+      const tok = argmax(logits);
       if (tok === this.m.eos) break;
       feed.push(tok);
       if (stopped) {
@@ -375,32 +448,37 @@ export class StreamingTranscriber {
    * the window, or whose new text is far shorter or longer, is left as it is.
    */
   async reviseSentence(endSample, endText) {
+    const before = this.shown.slice(0, this.sentText);
     const a0 = this.sentStart - this.offset;
     const a1 = Math.min(this.audio.length, endSample - this.offset);
     const old = this.shown.slice(this.sentText, endText);
     this.sentStart = endSample;
     this.sentText = endText;
     if (a0 < 0 || a1 - a0 < 0.5 * SR || !old.trim()) return null;
-    const fresh = await this.transcribeAlone(this.audio.subarray(a0, a1));
     const was = old.trim();
-    if (!fresh || fresh === was || fresh.length < was.length / 2 || fresh.length > was.length * 2) return null;
+    // An English sentence in a Korean session stays in auto language, or it would come back in Hangul.
+    const cjk = Object.keys(SCRIPTS).some((k) => count(was, k) > 0);
+    const lang = this.autoLanguage && cjk ? (sessionLanguage(before) ?? sessionLanguage(this.shown)) : null;
+    const fresh = await this.transcribeAlone(this.audio.subarray(a0, a1), lang && this.m.prompts[lang]);
+    if (!fresh || addsScript(was, fresh, lang) || fresh === was || fresh.length < was.length / 2 || fresh.length > was.length * 2) return null;
     const lead = old.match(/^\s*/)[0];
     const tail = old.match(/\s*$/)[0];
     return { old, new: lead + fresh + tail };
   }
 
   /** Offline decoding of one stretch of audio, with no committed text as a prefix. */
-  async transcribeAlone(audio) {
+  async transcribeAlone(audio, prompt = null) {
     const [enc, n] = await this.encode(audio);
-    const keep = [this.committed, this.preview];
+    const keep = [this.committed, this.preview, this.prompt];
     this.committed = [];
+    if (prompt) this.prompt = prompt;
     try {
       const [toks] = await this.decode(enc, n, Math.trunc(TOKENS_PER_S * (audio.length / SR)) + 10, false);
       let text = this.tok.decode(toks);
       while (text.endsWith(REPLACEMENT)) text = text.slice(0, -1);
       return text.trim();
     } finally {
-      [this.committed, this.preview] = keep;
+      [this.committed, this.preview, this.prompt] = keep;
     }
   }
 
@@ -442,6 +520,11 @@ export class StreamingTranscriber {
     else {
       if (this.audio.length / SR > this.maxWindow) this.slide();
       upd = await this.run(true);
+    }
+    // A session with enough text in one script sets the language later auto sessions lock to.
+    if (this.autoLanguage) {
+      const lang = sessionLanguage(upd.text);
+      if (lang && count(upd.text, lang) >= 10) this.usual = lang;
     }
     this.reset();
     return upd;

@@ -4,7 +4,7 @@
 //
 // Commands and events: see worker/worker.py. Models live in LIVE_DICTATION_MODELS:
 //   common/.complete, nano-fp16/.complete, ... written by the plugin after every file's hash matched.
-import { readFileSync, writeSync } from "node:fs";
+import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { Worker as Thread } from "node:worker_threads";
@@ -14,6 +14,22 @@ const CHUNK = SR / 10;
 const LEVEL_STEP = SR / 20; // 50 ms of audio per waveform bar
 const IDLE_STOP_S = 60;
 const ROOT = process.env.LIVE_DICTATION_MODELS;
+
+// The language auto sessions were last spoken in ("ko", "ja" or "zh"), kept next to the models so
+// the next run starts with it. See StreamingTranscriber.usual.
+const USUAL_FILE = `${ROOT}/../usual-language.txt`;
+let usual = null;
+try {
+  const v = readFileSync(USUAL_FILE, "utf8").trim();
+  if (["ko", "ja", "zh"].includes(v)) usual = v;
+} catch {}
+function rememberUsual(lang) {
+  if (!lang || lang === usual) return;
+  usual = lang;
+  try {
+    writeFileSync(USUAL_FILE, lang);
+  } catch {}
+}
 
 // Whole lines go out with one synchronous write each. The capture thread writes waveform levels to
 // the same stdout on its own, so lines from the two threads must never split each other.
@@ -321,6 +337,7 @@ class Session {
       if (error) throw error;
       if (!this.cancelled) {
         const last = await this.asr.finish();
+        rememberUsual(this.asr.usual);
         if (last.new) emit({ type: "text", id: this.id, text: last.new });
         if (last.revise) emit({ type: "revise", id: this.id, old: last.revise.old, text: last.revise.new });
       }
@@ -430,6 +447,7 @@ class Worker {
       }
       // Cancelled while loading: already answered, and a newer session may own the slot now.
       if (this.session !== session) return;
+      asr.usual = usual;
       asr.configure(msg.language ?? "auto", msg.latency ?? "balanced");
       const s = new Session(id, asr, msg.source ?? "mic", msg.path, msg.idleStop === undefined ? IDLE_STOP_S : msg.idleStop, () => this.usage());
       this.session = s;

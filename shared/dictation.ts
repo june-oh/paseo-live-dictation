@@ -102,9 +102,11 @@ export const listenSubscription = defineSubscription({
       ramBytes: z.number().optional(),
     }),
     z.object({ type: z.literal("text"), text: z.string() }),
+    // A finished sentence decoded again on its own: replace `old`, inserted earlier, with `text`.
+    z.object({ type: z.literal("revise"), old: z.string(), text: z.string() }),
     // A guess at the words past the committed text, shown in gray; replaced on every step.
     z.object({ type: z.literal("preview"), text: z.string() }),
-    // Microphone loudness from 0 to 1, ten times a second.
+    // Microphone loudness from 0 to 1, twenty times a second.
     z.object({ type: z.literal("level"), value: z.number() }),
     z.object({ type: z.literal("notice"), message: z.string() }),
     z.object({ type: z.literal("error"), message: z.string() }),

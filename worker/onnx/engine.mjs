@@ -21,6 +21,11 @@ const ENCODER_FRAMES = 3101;
 // was read as Chinese or Japanese (飲, ど), and committed text is never rewritten. So nothing is
 // committed until this much speech has been heard; the words show as a preview meanwhile.
 const AUTO_HOLD_S = 1.5;
+// A sentence is decoded again on its own once the model ends it with one of these, and the new
+// text replaces the streamed one. Streaming commits each word before the words after it are heard;
+// the whole sentence, heard at once, scores like offline decoding.
+const SENTENCE_END = /[.?!。？！]/g;
+const SENTENCE_TAIL_S = 0.3; // audio kept after the last word of a sentence
 export const LATENCY = { low: 0.32, balanced: 0.64, accurate: 1.28 };
 const REPLACEMENT = "�";
 
@@ -153,7 +158,7 @@ export class StreamingTranscriber {
     this.reset();
   }
 
-  constructor(model, { language = "auto", latency = "balanced", step = 0.5, pad = 0.32, waitSteps = 2, maxWindow = 30, preview = true } = {}) {
+  constructor(model, { language = "auto", latency = "balanced", step = 0.5, pad = 0.32, waitSteps = 2, maxWindow = 30, preview = true, revise = true } = {}) {
     this.m = model;
     this.tok = model.tokenizer;
     this.prompt = model.prompts[language] ?? model.prompts.auto;
@@ -166,6 +171,7 @@ export class StreamingTranscriber {
     this.waitSteps = waitSteps;
     this.maxWindow = maxWindow;
     this.withPreview = preview;
+    this.revise = revise;
     this.vad = new Vad(model.vad);
     this.reset();
   }
@@ -180,6 +186,8 @@ export class StreamingTranscriber {
     this.doneText = [];
     this.shown = "";
     this.preview = [];
+    this.sentStart = 0; // absolute sample where the open sentence starts
+    this.sentText = 0; // where it starts in this.shown
     this.vad.reset();
   }
 
@@ -346,7 +354,54 @@ export class StreamingTranscriber {
     if (!final && !text.startsWith(this.shown)) text = this.shown;
     const added = text.startsWith(this.shown) ? text.slice(this.shown.length) : text;
     this.shown = text;
-    return { time: (this.offset + this.audio.length) / SR, text, new: added, final, compute: (performance.now() - t0) / 1000 };
+    let revise = null;
+    if (this.revise) {
+      if (final) revise = await this.reviseSentence(this.offset + this.audio.length, text.length);
+      else {
+        const ends = [...added.matchAll(SENTENCE_END)];
+        if (ends.length && this.frames.length) {
+          const endText = text.length - added.length + ends[ends.length - 1].index + 1;
+          const endSample = this.offset + Math.round(((this.frames[this.frames.length - 1] + 1) * FRAME_S + SENTENCE_TAIL_S) * SR);
+          revise = await this.reviseSentence(endSample, endText);
+        }
+      }
+    }
+    return { time: (this.offset + this.audio.length) / SR, text, new: added, final, revise, compute: (performance.now() - t0) / 1000 };
+  }
+
+  /**
+   * Decodes the open sentence again from its audio alone and starts the next sentence after it.
+   * Returns { old, new } when the text changed, or null. A sentence whose start already slid out of
+   * the window, or whose new text is far shorter or longer, is left as it is.
+   */
+  async reviseSentence(endSample, endText) {
+    const a0 = this.sentStart - this.offset;
+    const a1 = Math.min(this.audio.length, endSample - this.offset);
+    const old = this.shown.slice(this.sentText, endText);
+    this.sentStart = endSample;
+    this.sentText = endText;
+    if (a0 < 0 || a1 - a0 < 0.5 * SR || !old.trim()) return null;
+    const fresh = await this.transcribeAlone(this.audio.subarray(a0, a1));
+    const was = old.trim();
+    if (!fresh || fresh === was || fresh.length < was.length / 2 || fresh.length > was.length * 2) return null;
+    const lead = old.match(/^\s*/)[0];
+    const tail = old.match(/\s*$/)[0];
+    return { old, new: lead + fresh + tail };
+  }
+
+  /** Offline decoding of one stretch of audio, with no committed text as a prefix. */
+  async transcribeAlone(audio) {
+    const [enc, n] = await this.encode(audio);
+    const keep = [this.committed, this.preview];
+    this.committed = [];
+    try {
+      const [toks] = await this.decode(enc, n, Math.trunc(TOKENS_PER_S * (audio.length / SR)) + 10, false);
+      let text = this.tok.decode(toks);
+      while (text.endsWith(REPLACEMENT)) text = text.slice(0, -1);
+      return text.trim();
+    } finally {
+      [this.committed, this.preview] = keep;
+    }
   }
 
   /**

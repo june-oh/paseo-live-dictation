@@ -146,6 +146,8 @@ export default function contribute(server: PluginServerContext) {
               void sent.then(() => resolve());
             } else if (event.type === "text") {
               send({ type: "text", text: String(event.text) });
+            } else if (event.type === "revise") {
+              send({ type: "revise", old: String(event.old), text: String(event.text) });
             } else if (event.type === "preview") {
               send({ type: "preview", text: String(event.text) });
             } else if (event.type === "level") {

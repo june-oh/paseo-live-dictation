@@ -149,6 +149,30 @@ export class DictationController {
     this.expected = prompt;
   }
 
+  /**
+   * Replaces a finished sentence with its second decoding. Only text this dictation inserted and
+   * the user has not touched is replaced: the last match of `old` that ends at or before the anchor.
+   */
+  private revise(old: string, text: string) {
+    const sink = this.sink;
+    const committed = this.state.committed;
+    const at = committed.lastIndexOf(old);
+    if (!sink || at < 0 || !old) return;
+    const nextCommitted = committed.slice(0, at) + text + committed.slice(at + old.length);
+    if (!sink.setPrompt || this.anchor === null || this.expected === null) {
+      this.update({ committed: nextCommitted });
+      return;
+    }
+    const start = this.expected.lastIndexOf(old, this.anchor - old.length);
+    if (start < 0 || start + old.length > this.anchor) return;
+    const next = this.expected.slice(0, start) + text + this.expected.slice(start + old.length);
+    this.anchor += text.length - old.length;
+    this.expected = next;
+    this.written.add(next);
+    sink.setPrompt(next);
+    this.update({ committed: nextCommitted });
+  }
+
   /** Inserts dictated text at the anchor, or at the cursor before the anchor is known. */
   private place(text: string) {
     const sink = this.sink;
@@ -256,6 +280,9 @@ export class DictationController {
               this.update({ committed: this.state.committed + text });
               break;
             }
+            case "revise":
+              this.revise(event.old, event.text);
+              break;
             case "preview":
               this.update({ preview: event.text });
               break;

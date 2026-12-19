@@ -305,7 +305,10 @@ class Session {
         }
         // A late step leaves audio queued; it goes in at once and only the last step boundary runs.
         const updates = await this.asr.push(chunk, { catchUp: this.source === "mic" });
-        for (const u of updates) if (u.new) emit({ type: "text", id: this.id, text: u.new });
+        for (const u of updates) {
+          if (u.new) emit({ type: "text", id: this.id, text: u.new });
+          if (u.revise) emit({ type: "revise", id: this.id, old: u.revise.old, text: u.revise.new });
+        }
         if (updates.length) {
           const preview = this.asr.previewText();
           if (preview !== shown) {
@@ -319,6 +322,7 @@ class Session {
       if (!this.cancelled) {
         const last = await this.asr.finish();
         if (last.new) emit({ type: "text", id: this.id, text: last.new });
+        if (last.revise) emit({ type: "revise", id: this.id, old: last.revise.old, text: last.revise.new });
       }
       if (shown) emit({ type: "preview", id: this.id, text: "" });
     } catch (err) {

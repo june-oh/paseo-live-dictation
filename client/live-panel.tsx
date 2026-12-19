@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, Text, View } from "react-native";
 import { MODEL_LABELS } from "../shared/dictation";
 import type { DictationState } from "./controller";
@@ -18,7 +18,8 @@ const TOP = 0.9; // -15 dBFS
 function Waveform({ levels, bars, color, live }: { levels: readonly number[]; bars: number; color: string; live: boolean }) {
   // Slide smoothly by one bar over the 100 ms each bar covers, instead of jumping 10 times a second.
   const slide = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
+  // Before paint: set after paint, the shifted bars showed for one frame at the old offset, a jump.
+  useLayoutEffect(() => {
     if (!live) return;
     slide.setValue(BAR_STEP);
     Animated.timing(slide, { toValue: 0, duration: 100, easing: Easing.linear, useNativeDriver: false }).start();

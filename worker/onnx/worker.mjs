@@ -421,6 +421,31 @@ class Worker {
     return this.session !== null;
   }
 
+  /**
+   * Offline transcription of one WAV file for the speech server. It holds the dictation slot, so
+   * the two never share the model's state; the plugin sends one file at a time.
+   */
+  async transcribe({ id, path, model = "nano", language = "auto" }) {
+    const fail = (message) => emit({ type: "transcript", id, error: message });
+    if (this.busy()) return fail(this.session.transcribing ? "Another recording is being transcribed." : "Dictation is running. Try again after it stops.");
+    if (model === "2b" && runEp() !== "dml") return fail("2B needs a GPU. Use Nano.");
+    if (!modelReady(model)) return fail(`The ${model} model is not downloaded. Download it in the plugin settings.`);
+    const slot = { id, transcribing: true };
+    this.session = slot;
+    try {
+      const audio = readWav(path);
+      const asr = await this.load(model);
+      asr.usual = usual;
+      asr.configure(language, "balanced");
+      const out = await asr.transcribeFile(audio);
+      emit({ type: "transcript", id, text: out.text, language: out.language, duration: audio.length / SR });
+    } catch (err) {
+      fail(String(err.message ?? err));
+    } finally {
+      if (this.session === slot) this.session = null;
+    }
+  }
+
   async handle(msg) {
     const { cmd } = msg;
     if (cmd === "status") emit({ ...(await status()), ...this.usage() });
@@ -431,7 +456,7 @@ class Worker {
         emit({ type: "error", id, message });
         emit({ type: "stopped", id });
       };
-      if (this.busy()) return fail("Dictation is already running.");
+      if (this.busy()) return fail(this.session.transcribing ? "The speech server is transcribing a recording. Try again in a moment." : "Dictation is already running.");
       const model = msg.model ?? "nano";
       if (model === "2b" && runEp() !== "dml") return fail("2B needs a GPU. Choose Nano, or set Device to Auto on a Windows PC with a GPU.");
       if (!modelReady(model)) return fail(`The ${model} model is not downloaded. Download it in the plugin settings.`);
@@ -457,9 +482,11 @@ class Worker {
         // The capture thread was ended by force: quit so the device is released.
         if (s.forcedStop) setTimeout(() => process.exit(0), 100);
       });
+    } else if (cmd === "transcribe") {
+      await this.transcribe(msg);
     } else if (cmd === "stop" || cmd === "cancel") {
       const s = this.session;
-      if (!s || s.id !== msg.id) return;
+      if (!s || s.id !== msg.id || s.transcribing) return;
       if (s instanceof Session) s.stop(cmd === "cancel");
       else {
         // still loading: remember, and answer now so the plugin is not left waiting

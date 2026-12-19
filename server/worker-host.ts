@@ -52,6 +52,8 @@ export class WorkerHost {
   private restartWhenIdle = false;
   private stderrTail: string[] = [];
   private sessions = new Map<string, (event: WorkerEvent) => void>();
+  private jobs = new Map<string, (event: WorkerEvent) => void>();
+  private jobQueue: Promise<unknown> = Promise.resolve();
   private statusWaiters: ((event: WorkerEvent) => void)[] = [];
   private unloadTimer: ReturnType<typeof setTimeout> | null = null;
   private idleMs: number | null = null;
@@ -70,7 +72,7 @@ export class WorkerHost {
     if (this.unloadTimer || !this.child || this.sessions.size > 0) return;
     this.unloadTimer = setTimeout(() => {
       this.unloadTimer = null;
-      if (this.sessions.size === 0) this.dispose();
+      if (this.sessions.size === 0 && this.jobs.size === 0) this.dispose();
     }, ms);
     this.unloadTimer.unref?.();
   }
@@ -78,10 +80,10 @@ export class WorkerHost {
   private armUnload() {
     if (this.unloadTimer) clearTimeout(this.unloadTimer);
     this.unloadTimer = null;
-    if (this.idleMs === null || !this.child || this.sessions.size > 0) return;
+    if (this.idleMs === null || !this.child || this.sessions.size > 0 || this.jobs.size > 0) return;
     this.unloadTimer = setTimeout(() => {
       this.unloadTimer = null;
-      if (this.sessions.size === 0) this.dispose();
+      if (this.sessions.size === 0 && this.jobs.size === 0) this.dispose();
     }, this.idleMs);
     this.unloadTimer.unref?.();
   }
@@ -138,6 +140,8 @@ export class WorkerHost {
       deliver({ type: "stopped" });
     }
     this.sessions.clear();
+    for (const deliver of [...this.jobs.values()]) deliver({ type: "transcript", error: message });
+    this.jobs.clear();
     for (const resolve of this.statusWaiters.splice(0)) resolve({ type: "status", package: false, message });
   }
 
@@ -153,7 +157,8 @@ export class WorkerHost {
       this.statusWaiters.shift()?.(event);
       return;
     }
-    if (event.id) this.sessions.get(event.id)?.(event);
+    if (event.type === "transcript" && event.id) this.jobs.get(event.id)?.(event);
+    else if (event.id) this.sessions.get(event.id)?.(event);
   }
 
   private send(engine: Engine, command: Record<string, unknown>) {
@@ -193,6 +198,38 @@ export class WorkerHost {
       onEvent(event);
     });
     this.write(child, { cmd: "start", ...command });
+  }
+
+  /**
+   * Offline transcription of one WAV file, for the speech server. Files go to the worker one at a
+   * time; the worker refuses while dictation runs. Gives up after `timeoutMs`.
+   */
+  transcribe(engine: Engine, command: { id: string; path: string; model: string; language: string }, timeoutMs = 300_000): Promise<{ text: string; language?: string; duration?: number }> {
+    const run = () =>
+      new Promise<{ text: string; language?: string; duration?: number }>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = (event: WorkerEvent) => {
+          clearTimeout(timer);
+          this.jobs.delete(command.id);
+          this.armUnload();
+          if (typeof event.error === "string") reject(new Error(event.error));
+          else resolve({ text: String(event.text ?? ""), ...(typeof event.language === "string" ? { language: event.language } : {}), ...(typeof event.duration === "number" ? { duration: event.duration } : {}) });
+        };
+        try {
+          const child = this.start(engine); // may replace the worker, so register after
+          if (this.unloadTimer) clearTimeout(this.unloadTimer);
+          this.unloadTimer = null;
+          this.jobs.set(command.id, done);
+          timer = setTimeout(() => done({ type: "transcript", error: "The speech worker did not answer in time." }), timeoutMs);
+          timer.unref?.();
+          this.write(child, { cmd: "transcribe", ...command });
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    const result = this.jobQueue.then(run, run);
+    this.jobQueue = result.catch(() => undefined);
+    return result;
   }
 
   get running(): boolean {

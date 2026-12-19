@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { downloadOnnxModel, onnxEp, onnxModelReady, onnxRuntimeReady, setUpOnnx } from "./server/onnx";
+import { SpeechServer } from "./server/endpoint";
 import { setUpPython } from "./server/setup";
 import { downloadModel, type Engine, WorkerHost } from "./server/worker-host";
 import {
@@ -44,7 +45,9 @@ export default function contribute(server: PluginServerContext) {
     worker.unloadAfter(unloadAfter === "never" ? null : Number(unloadAfter) * 60_000);
   }
 
-  server.handle(statusRpc, async () => {
+  let speechError: string | null = null;
+  server.handle(statusRpc, async () => ({ ...(await readStatus()), speechServerError: speechError }));
+  async function readStatus() {
     const { engine, kind, device } = await current();
     if (kind === "builtin" && !onnxRuntimeReady()) {
       // `cuda` says whether a GPU will be used, so the settings show the right download size.
@@ -71,7 +74,7 @@ export default function contribute(server: PluginServerContext) {
       gpuBytes: (s.gpuBytes as number | null | undefined) ?? null,
       ramBytes: (s.ramBytes as number | null | undefined) ?? null,
     };
-  });
+  }
 
   server.handle(stopRpc, ({ id }) => ({ ok: worker.stop(id) }));
 
@@ -86,9 +89,38 @@ export default function contribute(server: PluginServerContext) {
     await warm();
     return { ok: true };
   });
+  // OpenAI-compatible speech-to-text for Paseo's own dictation (the phone app) and other clients.
+  let jobs = 0;
+  const speech = new SpeechServer(
+    async ({ path, model, language }) => {
+      const s = await current();
+      if (s.engine.kind === "builtin" && !onnxRuntimeReady()) throw new Error("Not set up yet. Press Set up and download under Speech model.");
+      const id = `http-${++jobs}`;
+      try {
+        return await worker.transcribe(s.engine, { id, path, model: model ?? s.model, language: language ?? s.language });
+      } finally {
+        void unloadLater().catch(() => undefined);
+      }
+    },
+    async () => (await current()).kind === "builtin",
+  );
+  const applySpeechServer = async () => {
+    const { speechServer, speechServerPort } = await current();
+    try {
+      await speech.set(speechServer === "on" ? speechServerPort : null);
+      speechError = null;
+    } catch (err) {
+      speechError = err instanceof Error ? err.message : String(err);
+      console.error(`live-dictation: speech server: ${speechError}`);
+    }
+  };
+  void applySpeechServer().catch(() => undefined);
+
   // A newly chosen model starts loading right away, not on the next press.
   const stopWatching = settings.subscribe((state) => {
-    if (state.status === "ready" && worker.running) void warm().catch(() => undefined);
+    if (state.status !== "ready") return;
+    if (worker.running) void warm().catch(() => undefined);
+    void applySpeechServer().catch(() => undefined);
   });
 
   // The subscription stays open until the worker reports `stopped`, so the words decoded after
@@ -224,6 +256,7 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     stopWatching();
+    void speech.close();
     worker.dispose();
   };
 }

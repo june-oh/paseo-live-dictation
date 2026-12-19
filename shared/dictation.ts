@@ -12,6 +12,7 @@ export const DEVICES = ["auto", "cpu"] as const;
 export const ENGINES = ["builtin", "python"] as const;
 export type Engine = (typeof ENGINES)[number];
 export const UNLOAD_AFTER = ["10", "20", "60", "never"] as const;
+export const SPEECH_SERVER = ["off", "on"] as const;
 
 export const MODEL_LABELS: Record<Model, { label: string; short: string; description: string }> = {
   nano: { label: "Nano · Fast", short: "Nano", description: "Starts in seconds and uses little GPU memory." },
@@ -51,6 +52,9 @@ export const dictationSettings = defineSettings({
     latency: z.enum(LATENCIES).default("balanced"),
     unloadAfter: z.enum(UNLOAD_AFTER).default("10"),
     device: z.enum(DEVICES).default("auto"),
+    // OpenAI-compatible speech-to-text on 127.0.0.1 (server/endpoint.ts). Off until turned on.
+    speechServer: z.enum(SPEECH_SERVER).catch("off").default("off"),
+    speechServerPort: z.number().int().min(1024).max(65535).catch(8791).default(8791),
   }),
 });
 
@@ -77,6 +81,8 @@ export const statusRpc = defineRpc({
     device: z.string().nullable().optional(),
     gpuBytes: z.number().nullable().optional(),
     ramBytes: z.number().nullable().optional(),
+    // Why the speech server could not start (a port in use), or null.
+    speechServerError: z.string().nullable().optional(),
   }),
 });
 

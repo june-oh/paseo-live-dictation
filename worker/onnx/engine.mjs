@@ -483,6 +483,38 @@ export class StreamingTranscriber {
   }
 
   /**
+   * Offline transcription of a whole recording, for the speech server. Audio longer than the
+   * encoder window is cut at the quietest 100 ms in the last 8 s of each window. A piece with no
+   * speech is skipped, so silence does not come back as made-up words. Call configure() first.
+   * Returns the text and, when the text is Korean, Japanese or Chinese, that language.
+   */
+  async transcribeFile(audio) {
+    const max = 28 * SR, look = 8 * SR, hop = SR / 10;
+    const parts = [];
+    for (let start = 0; start < audio.length; ) {
+      let end = Math.min(audio.length, start + max);
+      if (end < audio.length) {
+        let best = end, quiet = Infinity;
+        for (let at = end - look; at + hop <= end; at += hop) {
+          let e = 0;
+          for (let i = at; i < at + hop; i++) e += audio[i] * audio[i];
+          if (e < quiet) [quiet, best] = [e, at + hop / 2];
+        }
+        end = best;
+      }
+      const piece = audio.subarray(start, end);
+      start = end;
+      this.vad.reset();
+      if (piece.length < 0.2 * SR || !(await this.vad.update(piece, piece.length))) continue;
+      const text = await this.transcribeAlone(piece);
+      if (text) parts.push(text);
+    }
+    this.vad.reset();
+    const text = parts.join(" ");
+    return { text, language: sessionLanguage(text) };
+  }
+
+  /**
    * Adds audio and runs one step at every step boundary it crosses. With `catchUp`, only the last
    * boundary runs: when the decoder fell behind, the queued audio goes in at once and one step covers
    * it, so the delay stops growing instead of every missed step running late.

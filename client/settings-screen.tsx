@@ -48,6 +48,11 @@ const DEVICE_OPTIONS = [
   { value: "cpu", label: "CPU: for Macs and small GPUs. Words come a phrase at a time, about 1.5 s later" },
 ];
 
+const SPEECH_SERVER_OPTIONS = [
+  { value: "off", label: "Off" },
+  { value: "on", label: "On: listen on 127.0.0.1" },
+];
+
 const UNLOAD_OPTIONS = [
   { value: "10", label: "After 10 minutes unused" },
   { value: "20", label: "After 20 minutes unused" },
@@ -102,6 +107,8 @@ export function createSettingsScreen(controller: DictationController) {
     const getStatus = useRpc(statusRpc);
     const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
     const pythonInput = useRef<{ getText(): string } | null>(null);
+    const portInput = useRef<{ getText(): string } | null>(null);
+    const [portError, setPortError] = useState<string | null>(null);
     const [downloading, setDownloading] = useState<"nano" | "2b" | null>(null);
     // The model the one-button install was pressed for; changing the select meanwhile does not move it.
     const installFor = useRef<"nano" | "2b">("nano");
@@ -281,6 +288,38 @@ export function createSettingsScreen(controller: DictationController) {
                       : `${engine === "python" ? `Python ${s.python}` : s.python}\n${s.cuda ? `GPU: ${s.gpu}` : engine === "python" ? "No CUDA GPU: use Nano" : "CPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}\nIn memory: ${memoryText(s)}`
               }
               error={s && !s.ok ? "Not ready" : undefined}
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection title="Speech server">
+          <SettingsCard>
+            <SettingsSelect
+              label="OpenAI-compatible endpoint"
+              hint={`Transcribes recordings sent to http://127.0.0.1:${values.speechServerPort}/v1/audio/transcriptions with the model and language above. Only this computer can reach it. To use it for Paseo's own dictation, including the phone app, set the dictation provider to OpenAI with this base URL: http://127.0.0.1:${values.speechServerPort}/v1. Any API key works. The model field can be nano or 2b.`}
+              value={values.speechServer}
+              options={SPEECH_SERVER_OPTIONS}
+              onValueChange={(speechServer) => void save({ speechServer: speechServer as typeof values.speechServer }).then(() => status.refetch())}
+            />
+            <SettingsInput
+              key={`port-${values.speechServerPort}`}
+              ref={portInput as never}
+              label="Port"
+              hint={s?.speechServerError ? `Could not start: ${s.speechServerError}` : portError ?? "A number from 1024 to 65535."}
+              error={s?.speechServerError ? "Not running" : portError ? "Invalid port" : undefined}
+              initialValue={String(values.speechServerPort)}
+              placeholder="8791"
+              onChangeText={() => setPortError(null)}
+            />
+            <SettingsAction
+              label="Save port"
+              actionLabel="Save"
+              onPress={async () => {
+                const port = Number(portInput.current?.getText().trim());
+                if (!Number.isInteger(port) || port < 1024 || port > 65535) return setPortError("Enter a whole number from 1024 to 65535.");
+                if (port !== values.speechServerPort) await save({ speechServerPort: port });
+                await status.refetch();
+              }}
             />
           </SettingsCard>
         </SettingsSection>

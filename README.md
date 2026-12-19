@@ -145,8 +145,20 @@ DirectML is slower than CUDA. On an RTX 4090, Nano decoded 498 s of Korean speec
 | Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
 | Run on | Auto (the GPU when there is one: DirectML on Windows for the built-in engine, CUDA for Python), or CPU |
 | Free memory | After 10 minutes unused (default), 20 minutes, 1 hour, or never |
+| Speech server | Off (default), or On: an OpenAI-compatible endpoint on 127.0.0.1, port 8791 by default |
 
 Settings also has **Try it**, which checks the microphone without touching a prompt.
+
+### Speech server
+
+With **Speech server** on, the plugin answers `POST http://127.0.0.1:8791/v1/audio/transcriptions` in the format of the OpenAI transcription API. It decodes each recording offline with the model and language from the settings. The `model` field can name `nano` or `2b` for one request.
+
+Paseo's own dictation can use it. Paseo's built-in dictation is the one that works in the iOS and Android apps, because the app sends the audio to the daemon. In Paseo's dictation settings, choose the OpenAI provider, set the base URL to `http://127.0.0.1:8791/v1`, and enter any API key. Phone dictation then runs on Transcribe 2 on this computer. Text appears after you stop, as with any batch provider.
+
+- It listens on 127.0.0.1 only. Requests from web pages are refused, and requests need an Authorization header (any key).
+- The built-in engine reads WAV files. The Python engine also reads mp3 and other formats.
+- While a dictation runs here, it answers 503. Recordings are decoded one at a time.
+- To run the same endpoint on another computer, such as a GPU server, use `transcribe2-serve` from the [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming#openai-compatible-server) package.
 
 ### What the plugin runs and stores
 
@@ -158,6 +170,7 @@ Settings also has **Try it**, which checks the microphone without touching a pro
 - The Python engine runs the Python executable in the settings, with a worker script it writes to `~/.cache/paseo-live-dictation/worker.py`.
 - It records the default microphone of the computer where the Paseo daemon runs. Any Paseo app connected to that daemon can start it, the same apps that can already run agents there.
 - The Python worker runs with `HF_HUB_OFFLINE=1`. With either engine, model files download only when you press the download button. The Python engine fetches them from Hugging Face (CohereLabs, Apache-2.0) at a pinned revision, into the Hugging Face cache.
+- The speech server, when you turn it on, listens on 127.0.0.1 and writes each uploaded recording to `~/.cache/paseo-live-dictation` only while it decodes it.
 - It sends nothing to a speech service. The recognized text goes to the Paseo app you dictate from, which is another computer only if that app is connected to a remote daemon.
 
 ### Limits

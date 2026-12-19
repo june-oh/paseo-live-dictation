@@ -11,6 +11,8 @@ Commands
    "source": "mic"|"file", "path": str?}
   {"cmd": "stop", "id": str}      finish the utterance and send its last words
   {"cmd": "cancel", "id": str}    drop the session without decoding the rest
+  {"cmd": "transcribe", "id": str, "path": WAV file, "model": str, "language": str}
+                                  offline transcription for the speech server
 
 Events
   {"type": "status", ...}
@@ -20,6 +22,7 @@ Events
   {"type": "level", "id", "value": microphone loudness 0..1, twenty times a second}
   {"type": "notice", "id", "message"}
   {"type": "stopped", "id"}, {"type": "error", "id"?, "message"}
+  {"type": "transcript", "id", "text", "language"?, "duration"} or {"type": "transcript", "id", "error"}
 
 Run with --download MODEL to fetch a model into the Hugging Face cache. The plugin runs the worker
 itself with HF_HUB_OFFLINE=1, so nothing downloads unless the user asked for it in settings.
@@ -146,6 +149,44 @@ def preview_transcriber():
     return Previewing
 
 
+def transcribe_file(asr, audio):
+    """Offline transcription of a whole recording, cut at the quietest 100 ms near each 28 s mark.
+
+    A piece with no speech is skipped, so silence does not come back as made-up words."""
+    import numpy as np
+    from transcribe2_streaming.core import REPLACEMENT_CHAR, TOKENS_PER_S
+    longest, look, hop = 28 * SR, 8 * SR, SR // 10
+    parts, start = [], 0
+    try:
+        while start < len(audio):
+            end = min(len(audio), start + longest)
+            if end < len(audio):
+                frames = audio[end - look:end].reshape(-1, hop)
+                end = end - look + int(np.argmin(np.square(frames).sum(1))) * hop + hop // 2
+            piece = audio[start:end]
+            start = end
+            if asr._vad is not None:
+                asr._vad.reset()
+                if len(piece) < 0.2 * SR or not asr._vad.update(piece, len(piece)):
+                    continue
+            asr.committed = []
+            enc, n = asr._encode(piece)
+            toks, _ = asr._decode(enc, n, int(TOKENS_PER_S * len(piece) / SR) + 10, False)
+            text = asr.proc.tokenizer.decode(toks, skip_special_tokens=True).rstrip(REPLACEMENT_CHAR).strip()
+            if text:
+                parts.append(text)
+    finally:
+        asr.reset()
+    return " ".join(parts)
+
+
+def read_wav(path):
+    """16 kHz mono float32 from any WAV file."""
+    import librosa
+    audio, _ = librosa.load(path, sr=SR, mono=True)
+    return audio
+
+
 def level(block):
     """Loudness of a block from 0 to 1 (-60 dBFS to -10 dBFS)."""
     import numpy as np
@@ -263,6 +304,7 @@ class Worker:
         self.queued = set()       # models a background loader will load
         self.lock = threading.Lock()
         self.session = None
+        self.transcribing = False
 
     def load(self, model):
         """Load `model` once; concurrent callers wait for the same load."""
@@ -346,7 +388,30 @@ class Worker:
         return asr
 
     def busy(self):
-        return self.session is not None and self.session.thread.is_alive()
+        return self.transcribing or (self.session is not None and self.session.thread.is_alive())
+
+    def transcribe(self, msg):
+        """Offline transcription of one WAV file for the speech server, while no dictation runs."""
+        sid = msg["id"]
+        model = msg.get("model", "nano")
+        with self.lock:
+            busy = self.busy()
+            if not busy:
+                self.transcribing = True
+        if busy:
+            emit({"type": "transcript", "id": sid, "error": "Dictation is running. Try again after it stops."})
+            return
+        try:
+            if not model_cached(model):
+                raise RuntimeError(f"The {model} model is not downloaded. Download it in the plugin settings.")
+            audio = read_wav(msg["path"])
+            asr = self.configure(self.load(model), msg.get("language", "auto"), "balanced")
+            text = transcribe_file(asr, audio)
+            emit({"type": "transcript", "id": sid, "text": text, "duration": len(audio) / SR})
+        except Exception as exc:
+            emit({"type": "transcript", "id": sid, "error": f"{type(exc).__name__}: {exc}"})
+        finally:
+            self.transcribing = False
 
     def pick(self, sid, model):
         """The requested model if it is ready; Nano meanwhile if the requested one is still loading."""
@@ -374,7 +439,8 @@ class Worker:
         elif cmd == "start":
             sid = msg["id"]
             if self.busy():
-                emit({"type": "error", "id": sid, "message": "Dictation is already running."})
+                emit({"type": "error", "id": sid, "message": "The speech server is transcribing a recording. Try again in a moment."
+                      if self.transcribing else "Dictation is already running."})
                 emit({"type": "stopped", "id": sid})
                 return
             model = msg.get("model", "nano")
@@ -391,6 +457,8 @@ class Worker:
                 return
             self.session = Session(sid, asr, msg.get("source", "mic"), msg.get("path"), msg.get("idleStop", IDLE_STOP_S), self.usage)
             self.session.thread.start()
+        elif cmd == "transcribe":
+            threading.Thread(target=self.transcribe, args=(msg,), daemon=True).start()
         elif cmd in ("stop", "cancel"):
             s = self.session
             if s is not None and s.id == msg.get("id"):

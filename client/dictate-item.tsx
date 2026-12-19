@@ -11,13 +11,36 @@ const TITLES: Record<Phase, string> = {
   finishing: "Live Dictation: finishing the last words (press to cancel)",
 };
 
-// A waveform, not a microphone, so it is not mistaken for Paseo's own dictation button.
-const ICONS: Record<Phase, string> = {
-  idle: "AudioLines",
+const ICONS: Record<Exclude<Phase, "idle">, string> = {
   loading: "Loader",
   listening: "CircleStop",
   finishing: "Loader",
 };
+
+/**
+ * The idle icon: the plugin's logo, sound bars and an orange text caret. Paseo's own dictation
+ * button is a plain waveform, so a Lucide waveform looked the same next to it.
+ */
+const CARET = "#ff6b3d";
+function LogoIcon({ size, color }: { size: number; color: string }) {
+  const u = size / 16; // the logo on a 16-unit grid
+  const bar = (h: number) => (
+    <View style={{ width: 1.6 * u, height: h * u, borderRadius: 0.8 * u, backgroundColor: color }} />
+  );
+  return (
+    <View style={{ width: size, height: size, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 0.9 * u }}>
+      {bar(5)}
+      {bar(10)}
+      {bar(7)}
+      {bar(9)}
+      <View style={{ width: 4.2 * u, height: 12 * u, marginLeft: 0.6 * u, alignItems: "center", justifyContent: "space-between" }}>
+        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: CARET }} />
+        <View style={{ width: 1.6 * u, flex: 1, backgroundColor: CARET }} />
+        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: CARET }} />
+      </View>
+    </View>
+  );
+}
 
 /**
  * The recording icon: a red ring with a red stop square, drawn in the theme's danger color so it
@@ -73,7 +96,7 @@ export function createDictateItem(controller: DictationController) {
     return (
       <Toggle
         title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}
-        icon={recording ? RecordingIcon : mine ? ICONS[state.phase] : "AudioLines"}
+        icon={recording ? RecordingIcon : mine && state.phase !== "idle" ? ICONS[state.phase] : LogoIcon}
         value={false}
         disabled={!mine}
         onValueChange={() =>

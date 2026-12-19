@@ -45,6 +45,10 @@ export interface DictationState {
 }
 
 const LEVELS = 40;
+// Levels arrive 20 times a second. One bar per level scrolled 24 bars past in 1.2 s, too fast to
+// read. A bar now holds the loudest of two levels (100 ms, about half a syllable), so the row shows
+// the last 2.4 s; the newest bar still moves with every level, so the reaction stays immediate.
+const LEVELS_PER_BAR = 2;
 const IDLE: DictationState = {
   phase: "idle",
   committed: "",
@@ -189,6 +193,7 @@ export class DictationController {
     void sink.focus?.().catch(() => undefined);
     this.update({ ...IDLE, phase: "loading", lastLoadSeconds: this.state.lastLoadSeconds });
     let first = true;
+    let barFill = 0; // levels received in this dictation, to group them into bars
     const pressedAt = Date.now();
     let loadedModel = false; // the worker loaded a model for this press, rather than reusing one
     return new Promise<void>((resolve, reject) => {
@@ -252,7 +257,14 @@ export class DictationController {
               this.update({ preview: event.text });
               break;
             case "level":
-              this.update({ levels: [...this.state.levels.slice(1), event.value] });
+              if (barFill % LEVELS_PER_BAR === 0) {
+                this.update({ levels: [...this.state.levels.slice(1), event.value] });
+              } else {
+                const levels = [...this.state.levels];
+                levels[levels.length - 1] = Math.max(levels[levels.length - 1], event.value);
+                this.update({ levels });
+              }
+              barFill += 1;
               break;
             case "notice":
               this.update({ notice: event.message });

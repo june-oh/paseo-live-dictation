@@ -18,11 +18,11 @@ const ICONS: Record<Exclude<Phase, "idle">, string> = {
 };
 
 /**
- * The idle icon: the plugin's logo, sound bars and an orange text caret. Paseo's own dictation
+ * The idle icon: the plugin's logo, sound bars and a text caret in the theme's accent color. Paseo's own dictation
  * button is a plain waveform, so a Lucide waveform looked the same next to it.
  */
-const CARET = "#ff6b3d";
-function LogoIcon({ size, color }: { size: number; color: string }) {
+function logoIcon(caret: string): ComponentType<{ size: number; color: string }> {
+  return function LogoIcon({ size, color }) {
   const u = size / 16; // the logo on a 16-unit grid
   const bar = (h: number) => (
     <View style={{ width: 1.6 * u, height: h * u, borderRadius: 0.8 * u, backgroundColor: color }} />
@@ -34,19 +34,20 @@ function LogoIcon({ size, color }: { size: number; color: string }) {
       {bar(7)}
       {bar(9)}
       <View style={{ width: 4.2 * u, height: 12 * u, marginLeft: 0.6 * u, alignItems: "center", justifyContent: "space-between" }}>
-        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: CARET }} />
-        <View style={{ width: 1.6 * u, flex: 1, backgroundColor: CARET }} />
-        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: CARET }} />
+        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: caret }} />
+        <View style={{ width: 1.6 * u, flex: 1, backgroundColor: caret }} />
+        <View style={{ width: 4.2 * u, height: 1.6 * u, borderRadius: 0.8 * u, backgroundColor: caret }} />
       </View>
     </View>
   );
+  };
 }
 
 /**
- * The recording icon: a red ring with a red stop square, drawn in the theme's danger color so it
- * reads as "recording" rather than as a selected (blue) button.
+ * The recording icon: a ring with a stop square, in the theme's accent color, like the rest of the
+ * plugin's UI.
  */
-function recordingIcon(red: string): ComponentType<{ size: number; color: string }> {
+function recordingIcon(accent: string): ComponentType<{ size: number; color: string }> {
   return function RecordingIcon({ size }) {
     const ring = Math.round(size * 0.9);
     const square = Math.round(size * 0.36);
@@ -58,12 +59,12 @@ function recordingIcon(red: string): ComponentType<{ size: number; color: string
             height: ring,
             borderRadius: ring / 2,
             borderWidth: Math.max(1.5, size / 12),
-            borderColor: red,
+            borderColor: accent,
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <View style={{ width: square, height: square, borderRadius: 2, backgroundColor: red }} />
+          <View style={{ width: square, height: square, borderRadius: 2, backgroundColor: accent }} />
         </View>
       </View>
     );
@@ -76,8 +77,9 @@ export function createDictateItem(controller: DictationController) {
     const state = useSyncExternalStore(controller.subscribe, controller.getState);
     const owner = useRef({}).current;
     const desktop = layout.platform === "web";
-    const red = theme.colors.statusDanger;
-    const RecordingIcon = useMemo(() => recordingIcon(red), [red]);
+    const accent = theme.colors.accent;
+    const RecordingIcon = useMemo(() => recordingIcon(accent), [accent]);
+    const LogoIcon = useMemo(() => logoIcon(accent), [accent]);
 
     useEffect(() => {
       if (desktop) controller.warm();
@@ -92,7 +94,7 @@ export function createDictateItem(controller: DictationController) {
     if (!desktop) return null;
     const mine = state.phase === "idle" || controller.isOwner(owner);
     const recording = mine && state.phase === "listening";
-    // `value` stays false so the button never turns accent blue; the red icon marks recording.
+    // `value` stays false so the button keeps its normal background; the icon marks recording.
     return (
       <Toggle
         title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}

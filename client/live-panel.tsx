@@ -9,11 +9,11 @@ const HEIGHT = 16;
 
 const BAR_STEP = 4; // bar width 2 + gap 2
 // Loudness values are decibels mapped to 0..1 (-60 dBFS to -10 dBFS). Speech on a desk microphone
-// sits well below -10 dBFS, so loud speech never filled the row. The row is scaled to the loudest
-// value of the last few seconds instead, from a floor near -50 dBFS, the way a voice memo app
-// adjusts to the microphone. The floor of the scale keeps silence from being blown up.
-const FLOOR = 0.2; // -50 dBFS
-const MIN_PEAK = 0.5; // -35 dBFS
+// sits around -35 to -15 dBFS, so loud speech never filled the row. The row shows -45 to -15 dBFS:
+// soft speech fills about half, loud speech the whole height. A scale that followed the recent
+// peak made soft and loud speech look the same, so the scale stays fixed.
+const FLOOR = 0.3; // -45 dBFS
+const TOP = 0.9; // -15 dBFS
 
 function Waveform({ levels, bars, color, live }: { levels: readonly number[]; bars: number; color: string; live: boolean }) {
   // Slide smoothly by one bar over the 100 ms each bar covers, instead of jumping 10 times a second.
@@ -23,13 +23,12 @@ function Waveform({ levels, bars, color, live }: { levels: readonly number[]; ba
     slide.setValue(BAR_STEP);
     Animated.timing(slide, { toValue: 0, duration: 100, easing: Easing.linear, useNativeDriver: false }).start();
   }, [bars, live, slide]);
-  const peak = Math.max(MIN_PEAK, ...levels);
   const shown = levels.slice(-(BARS + 1));
   return (
     <View style={{ width: BARS * BAR_STEP, height: HEIGHT, overflow: "hidden" }}>
       <Animated.View style={{ flexDirection: "row", alignItems: "center", height: HEIGHT, gap: 2, transform: [{ translateX: slide }], marginLeft: -BAR_STEP }}>
         {shown.map((v, i) => {
-          const scaled = Math.min(1, Math.max(0, (v - FLOOR) / (peak - FLOOR)));
+          const scaled = Math.min(1, Math.max(0, (v - FLOOR) / (TOP - FLOOR)));
           return (
             <View
               key={i}

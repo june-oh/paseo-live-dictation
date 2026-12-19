@@ -17,6 +17,10 @@ const TOKENS_PER_STEP_S = 10;
 const PREVIEW_TOKENS = 12;
 // Feature frames the encoder always gets: 31 s at 10 ms, room for the 30 s window and its padding.
 const ENCODER_FRAMES = 3101;
+// With language detection, the model picks the language from the first sound. A short "um" alone
+// was read as Chinese or Japanese (飲, ど), and committed text is never rewritten. So nothing is
+// committed until this much speech has been heard; the words show as a preview meanwhile.
+const AUTO_HOLD_S = 1.5;
 export const LATENCY = { low: 0.32, balanced: 0.64, accurate: 1.28 };
 const REPLACEMENT = "�";
 
@@ -143,6 +147,7 @@ export class StreamingTranscriber {
   /** Changes language and latency for the next stream. */
   configure(language, latency) {
     this.prompt = this.m.prompts[language] ?? this.m.prompts.auto;
+    this.autoLanguage = !this.m.prompts[language] || language === "auto";
     this.threshold = LATENCY[latency] ?? LATENCY.balanced;
     this.thrFrames = pyRound(this.threshold / FRAME_S);
     this.reset();
@@ -152,6 +157,7 @@ export class StreamingTranscriber {
     this.m = model;
     this.tok = model.tokenizer;
     this.prompt = model.prompts[language] ?? model.prompts.auto;
+    this.autoLanguage = !model.prompts[language] || language === "auto";
     this.threshold = LATENCY[latency];
     this.thrFrames = pyRound(this.threshold / FRAME_S);
     this.sinkFrames = pyRound(SINK_S / FRAME_S);
@@ -326,9 +332,10 @@ export class StreamingTranscriber {
     if (this.pad && !final) n = Math.min(n, pyRound(this.audio.length / SR / FRAME_S));
     const dur = this.audio.length / SR;
     const budget = Math.trunc(TOKENS_PER_S * dur) + 10 - this.committed.length;
+    const hold = !final && this.autoLanguage && !this.committed.length && !this.doneText.length && this.speechSteps * this.stepS < AUTO_HOLD_S;
     const [toks, frames] = final
       ? await this.decode(enc, n, budget, false)
-      : await this.decode(enc, n, Math.min(budget, Math.max(1, Math.trunc(TOKENS_PER_STEP_S * this.stepS))), true);
+      : await this.decode(enc, n, hold ? 0 : Math.min(budget, Math.max(1, Math.trunc(TOKENS_PER_STEP_S * this.stepS))), true);
     this.committed.push(...toks);
     this.frames.push(...frames);
     let text = this.text;

@@ -80,6 +80,7 @@ Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I 
 
 <p align="center"><img src="assets/demo.gif" width="760" alt="Dictated English words appearing in the Paseo prompt one phrase at a time"></p>
 
+- **Keyboard shortcut.** Press `Ctrl+Alt+D` on Windows or Linux, or `Cmd+Option+D` on macOS, to start or stop dictation. To dictate an answer to an agent, click the text field in the question card first. Otherwise, text goes into the composer.
 - **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start. While it records, it turns into a red stop icon. Press it again to stop.
 - **The listening row.** While the microphone is open, a red row appears above the composer. It shows a recording dot, a live waveform and the state (Starting, Listening, Finishing). It also shows the model in use and the memory it holds, for example `Nano · GPU 1.0 GB · RAM 0.9 GB`. The words themselves go into the prompt, not into this row.
 - **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.

@@ -435,9 +435,17 @@ class Worker {
     try {
       const audio = readWav(path);
       const asr = await this.load(model);
-      asr.usual = usual;
-      asr.configure(language, "balanced");
-      const out = await asr.transcribeFile(audio);
+      // Korean, Japanese or Chinese is decoded with the auto prompt and that language's script lock.
+      // The fixed prompt returns nothing for some English speech, and Paseo always sends its one
+      // language. On FLEURS dev Korean the lock scores like the fixed prompt (1.61% vs 1.58% CER).
+      const cjk = ["ko", "ja", "zh"].includes(language);
+      asr.usual = cjk ? language : usual;
+      asr.configure(cjk ? "auto" : language, "balanced");
+      let out = await asr.transcribeFile(audio);
+      if (!out.text && language !== "auto" && !cjk) {
+        asr.configure("auto", "balanced"); // speech in another language than the one asked for
+        out = await asr.transcribeFile(audio);
+      }
       emit({ type: "transcript", id, text: out.text, language: out.language, duration: audio.length / SR });
     } catch (err) {
       fail(String(err.message ?? err));

@@ -1,8 +1,12 @@
-import { useComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { useActionHandler, useComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
 import { Toggle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { View } from "react-native";
 import type { DictationController, Phase } from "./controller";
+import { activeQuestionField, questionFieldSink } from "./question-field";
+
+/** The action that starts and stops dictation by keyboard; index.client.tsx binds it to Mod+Alt+D. */
+export const TOGGLE_ACTION = "toggle";
 
 const TITLES: Record<Phase, string> = {
   idle: "Live Dictation",
@@ -90,6 +94,20 @@ export function createDictateItem(controller: DictationController) {
       controller.observePrompt(owner, composer.prompt);
     }, [composer.prompt, owner]);
 
+    // Starts in the question card's answer field when the user is in it (or just left it to press
+    // the button); otherwise in this composer.
+    const toggle = () => {
+      if (state.phase === "idle") {
+        const field = activeQuestionField();
+        return void controller.start(field ? questionFieldSink(field) : composer, owner).catch(() => undefined);
+      }
+      if (!controller.isOwner(owner)) return;
+      if (state.phase === "loading" || state.phase === "finishing") controller.cancel();
+      else void controller.stop();
+    };
+    // The shortcut does not take focus away, so it works in the question card's field too.
+    useActionHandler(TOGGLE_ACTION, () => toggle(), { enabled: desktop });
+
     // The microphone belongs to the daemon's computer, so a phone would record the wrong room.
     if (!desktop) return null;
     const mine = state.phase === "idle" || controller.isOwner(owner);
@@ -101,13 +119,7 @@ export function createDictateItem(controller: DictationController) {
         icon={recording ? RecordingIcon : mine && state.phase !== "idle" ? ICONS[state.phase] : LogoIcon}
         value={false}
         disabled={!mine}
-        onValueChange={() =>
-          state.phase === "idle"
-            ? controller.start(composer, owner)
-            : state.phase === "loading" || state.phase === "finishing"
-              ? controller.cancel()
-              : controller.stop()
-        }
+        onValueChange={toggle}
       />
     );
   };

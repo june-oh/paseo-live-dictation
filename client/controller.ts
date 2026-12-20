@@ -11,6 +11,8 @@ export interface TextSink {
   setPrompt?(text: string): void;
   /** Puts the cursor in the composer; with `at`, the cursor goes to that offset. */
   focus?(options?: { selection?: { start: number; end: number } }): Promise<void>;
+  /** A field outside the composer (a question card's answer): true once it is gone. */
+  gone?(): boolean;
 }
 
 /** Where `next` differs from `prev`: the changed range in `prev` and how much longer `next` is. */
@@ -121,7 +123,7 @@ export class DictationController {
    * message was sent or cleared: stop listening and drop what has not been inserted.
    */
   observePrompt(owner: object, prompt: string) {
-    if (this.owner !== owner || this.state.phase === "idle") return;
+    if (this.owner !== owner || this.state.phase === "idle" || this.sink?.gone) return;
     if (prompt.trim()) this.sawPrompt = true;
     else if (this.sawPrompt) return this.cancel();
     this.follow(prompt);
@@ -158,6 +160,7 @@ export class DictationController {
     const committed = this.state.committed;
     const at = committed.lastIndexOf(old);
     if (!sink || at < 0 || !old) return;
+    if (sink.gone) this.follow(sink.prompt);
     const nextCommitted = committed.slice(0, at) + text + committed.slice(at + old.length);
     if (!sink.setPrompt || this.anchor === null || this.expected === null) {
       this.update({ committed: nextCommitted });
@@ -177,6 +180,7 @@ export class DictationController {
   private place(text: string) {
     const sink = this.sink;
     if (!sink) return;
+    if (sink.gone) this.follow(sink.prompt); // a field has no prompt reports; read it here
     if (!sink.setPrompt) return sink.insertText(text);
     if (this.expected === null) {
       // First piece: at the cursor, where the user chose to start.
@@ -219,6 +223,12 @@ export class DictationController {
     // Dictation writes into this composer, so give it focus now: the first words go in at its cursor.
     void sink.focus?.().catch(() => undefined);
     this.update({ ...IDLE, phase: "loading", lastLoadSeconds: this.state.lastLoadSeconds });
+    // A question card closes when it is answered: stop, rather than write into nothing.
+    const watch = sink.gone
+      ? setInterval(() => {
+          if (this.id === id && sink.gone?.()) void this.stop();
+        }, 300)
+      : null;
     let first = true;
     let barFill = 0; // levels received in this dictation, to group them into bars
     const pressedAt = Date.now();
@@ -233,6 +243,7 @@ export class DictationController {
       };
       const finish = (error?: Error) => {
         if (this.id !== id) return;
+        if (watch) clearInterval(watch);
         this.id = null;
         this.owner = null;
         // Words still waiting for the anchor go in at the cursor rather than being lost.

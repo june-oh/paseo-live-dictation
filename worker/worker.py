@@ -407,6 +407,10 @@ class Worker:
             audio = read_wav(msg["path"])
             asr = self.configure(self.load(model), msg.get("language", "auto"), "balanced")
             text = transcribe_file(asr, audio)
+            if not text and asr.language is not None:
+                # The fixed prompt returns nothing for some speech in another language (English
+                # with Korean chosen), and Paseo always sends its one language.
+                text = transcribe_file(self.configure(asr, "auto", "balanced"), audio)
             emit({"type": "transcript", "id": sid, "text": text, "duration": len(audio) / SR})
         except Exception as exc:
             emit({"type": "transcript", "id": sid, "error": f"{type(exc).__name__}: {exc}"})

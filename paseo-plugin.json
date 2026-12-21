@@ -1,7 +1,7 @@
 {
   "id": "live-dictation",
   "name": "Live Dictation",
-  "description": "Local, live speech-to-text (STT/ASR) voice dictation: words appear in the composer while you speak, with Cohere Transcribe 2 on your own computer.",
+  "description": "Local speech-to-text (ASR) voice input with Cohere Transcribe 2. Dictate live on desktop or use Paseo’s phone microphone with the OpenAI-compatible server.",
   "icon": "assets/icon.png",
   "media": [
     "https://raw.githubusercontent.com/june-oh/paseo-live-dictation/eab582e33dc88c6c3f8aa8ab74bd570b54ea6607/assets/cover.png",
@@ -10,5 +10,16 @@
   ],
   "requirements": {
     "paseo": ">=0.20.2"
+  },
+  "translations": {
+    "ko": {
+      "description": "Cohere Transcribe 2로 Paseo 입력창에 받아씁니다. 컴퓨터에서는 말하는 동안 글이 나타납니다. 휴대폰에서는 OpenAI 호환 로컬 서버에 연결해 Paseo 기본 마이크를 사용합니다."
+    },
+    "ja": {
+      "description": "Cohere Transcribe 2で音声入力。パソコンでは話しながら文字を確認できます。スマホではOpenAI互換のローカルサーバーとPaseo標準のマイクを使います。"
+    },
+    "zh-CN": {
+      "description": "使用 Cohere Transcribe 2 在 Paseo 中听写。电脑端边说边显示文字，手机端通过兼容 OpenAI 的本地服务器使用 Paseo 自带的麦克风。"
+    }
   }
 }

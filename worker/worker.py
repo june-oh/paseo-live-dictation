@@ -181,7 +181,14 @@ def transcribe_file(asr, audio):
 
 
 def read_wav(path):
-    """16 kHz mono float32 from any WAV file."""
+    """Use the same upload decoder as transcribe2-serve when available."""
+    try:
+        from transcribe2_streaming.server import load_audio
+    except ImportError:
+        pass  # Older custom environments predate the transcription server.
+    else:
+        with open(path, "rb") as f:
+            return load_audio(f.read(), os.path.basename(path))
     import librosa
     audio, _ = librosa.load(path, sr=SR, mono=True)
     return audio

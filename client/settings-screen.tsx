@@ -1,3 +1,4 @@
+import { useMessages, modelCopy, type Translate } from "./i18n";
 import { useRpc, useSettings, useSubscription, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
   SettingsAction,
@@ -24,12 +25,44 @@ import {
 import type { DictationController } from "./controller";
 import { LivePanel } from "./live-panel";
 
-const MODEL_OPTIONS = MODELS.map((value) => ({ value, label: `${MODEL_LABELS[value].label}: ${MODEL_LABELS[value].description}` }));
+function options(t: Translate) {
+  const MODEL_OPTIONS = MODELS.map(value => ({value, label: modelCopy(t,value).join(" · ")}));
 
-const ENGINE_OPTIONS = [
-  { value: "builtin", label: "Built-in: ONNX Runtime inside Paseo, no Python needed" },
-  { value: "python", label: "Python: PyTorch, for CUDA GPUs and your own environment" },
-];
+  const ENGINE_OPTIONS = [
+    { value: "builtin", label: t("builtin") },
+    { value: "python", label: t("python") },
+  ];
+
+  const LATENCY_OPTIONS = [
+    { value: "low", label: t("fast") },
+    { value: "balanced", label: t("balanced") },
+    { value: "accurate", label: t("accurate") },
+  ];
+
+  const DEVICE_OPTIONS = [
+    { value: "auto", label: t("auto") },
+    { value: "cpu", label: t("cpu") },
+  ];
+
+  const SPEECH_SERVER_OPTIONS = [
+    { value: "off", label: t("off") },
+    { value: "on", label: t("on") },
+  ];
+
+  const LOG_OPTIONS = [
+    { value: "off", label: t("off") },
+    { value: "on", label: t("logOn") },
+  ];
+
+  const UNLOAD_OPTIONS = [
+    { value: "10", label: t("ten") },
+    { value: "20", label: t("twenty") },
+    { value: "60", label: t("hour") },
+    { value: "never", label: t("never") },
+  ];
+
+  return { MODEL_OPTIONS, ENGINE_OPTIONS, LATENCY_OPTIONS, DEVICE_OPTIONS, SPEECH_SERVER_OPTIONS, LOG_OPTIONS, UNLOAD_OPTIONS };
+}
 
 /** Download size in GB for a model on this engine and device. */
 function downloadSize(engine: Engine, model: "nano" | "2b", gpu: boolean): string {
@@ -37,47 +70,19 @@ function downloadSize(engine: Engine, model: "nano" | "2b", gpu: boolean): strin
   if (model === "2b") return "4.5";
   return gpu ? "1.0" : "2.1";
 }
-const LATENCY_OPTIONS = [
-  { value: "low", label: "Low: words appear sooner" },
-  { value: "balanced", label: "Balanced" },
-  { value: "accurate", label: "Accurate: waits longer, fewer errors" },
-];
-
-const DEVICE_OPTIONS = [
-  { value: "auto", label: "Auto: the GPU when there is one" },
-  { value: "cpu", label: "CPU: for Macs and small GPUs. Words come a phrase at a time, about 1.5 s later" },
-];
-
-const SPEECH_SERVER_OPTIONS = [
-  { value: "off", label: "Off" },
-  { value: "on", label: "On: listen on 127.0.0.1" },
-];
-
-const LOG_OPTIONS = [
-  { value: "off", label: "Off" },
-  { value: "on", label: "On: keep the text in a local file" },
-];
-
-const UNLOAD_OPTIONS = [
-  { value: "10", label: "After 10 minutes unused" },
-  { value: "20", label: "After 20 minutes unused" },
-  { value: "60", label: "After 1 hour unused" },
-  { value: "never", label: "Never: keep it loaded until Paseo closes" },
-];
-
 function gb(bytes: number | null | undefined): string | null {
   return typeof bytes === "number" ? `${(bytes / 1e9).toFixed(1)} GB` : null;
 }
 
-function memoryText(s: { device?: string | null; loaded?: string[]; gpuBytes?: number | null; ramBytes?: number | null }): string {
+function memoryText(t: Translate, s: { device?: string | null; loaded?: string[]; gpuBytes?: number | null; ramBytes?: number | null }): string {
   const loaded = (s.loaded ?? []).map((m) => MODEL_LABELS[m as keyof typeof MODEL_LABELS]?.short ?? m);
-  if (loaded.length === 0) return "No model in memory. The next press loads one.";
-  const parts = [gb(s.gpuBytes) && `${gb(s.gpuBytes)} GPU memory`, gb(s.ramBytes) && `${gb(s.ramBytes)} RAM`].filter(Boolean);
-  const where = s.device === "cpu" ? " on the CPU" : "";
-  return `${loaded.join(" and ")} loaded${where}${parts.length ? `, using ${parts.join(" and ")}` : ""}.`;
+  if (loaded.length === 0) return t("empty");
+  const parts = [gb(s.gpuBytes) && `${gb(s.gpuBytes)} GPU`, gb(s.ramBytes) && `${gb(s.ramBytes)} RAM`].filter(Boolean);
+  return [...loaded, s.device === "cpu" ? "CPU" : null, ...parts].filter(Boolean).join(" · ");
 }
 
 function Download({ model, onDone }: { model: "nano" | "2b"; onDone: (error: string | null) => void }) {
+  const { t } = useMessages();
   const [message, setMessage] = useState<string | null>(null);
   const state = useSubscription(downloadSubscription, { model }, (event) => {
     if (event.type === "progress") return setMessage(event.line);
@@ -88,26 +93,30 @@ function Download({ model, onDone }: { model: "nano" | "2b"; onDone: (error: str
   useEffect(() => {
     if (failed) onDone(failed);
   }, [failed]);
-  return <SettingsRow label="Download" hint={message ?? "Downloading from Hugging Face…"} />;
+  return <SettingsRow label={t("download")} hint={message ?? t("fetching")} />;
 }
 
 function Setup({ engine, force, onDone }: { engine: Engine; force?: boolean; onDone: (result: { ok: boolean; python?: string; message: string }) => void }) {
-  const [line, setLine] = useState("Starting…");
+  const { t } = useMessages();
+  const [line, setLine] = useState(t("starting"));
   const state = useSubscription(setupSubscription, { force }, (event) => {
     if (event.type === "log") setLine(event.line);
-    else if (event.type === "done") onDone({ ok: true, python: event.python, message: engine === "python" ? "Python is set up." : "The built-in engine is set up." });
+    else if (event.type === "done") onDone({ ok: true, python: event.python, message: engine === "python" ? t("pyDone") : t("builtinDone") });
     else onDone({ ok: false, message: event.message });
   });
   // The connection dropped before an answer: say so instead of staying on the last log line.
   const failed = state.status === "error" ? state.error.message : null;
   useEffect(() => {
-    if (failed) onDone({ ok: false, message: `Setup stopped: ${failed}` });
+    if (failed) onDone({ ok: false, message: `${t("failed")}: ${failed}` });
   }, [failed]);
-  return <SettingsRow label={engine === "python" ? "Setting up Python" : "Setting up the built-in engine"} hint={line} />;
+  return <SettingsRow label={engine === "python" ? t("pyBusy") : t("builtinBusy")} hint={line} />;
 }
 
 export function createSettingsScreen(controller: DictationController) {
-  return function SettingsScreen({ theme }: PluginSurfaceProps) {
+  return function SettingsScreen({ theme, layout }: PluginSurfaceProps) {
+    const { t } = useMessages();
+    const { MODEL_OPTIONS, ENGINE_OPTIONS, LATENCY_OPTIONS, DEVICE_OPTIONS, SPEECH_SERVER_OPTIONS, LOG_OPTIONS, UNLOAD_OPTIONS } = options(t);
+    const mobile = layout.platform !== "web";
     const settings = useSettings(dictationSettings);
     const getStatus = useRpc(statusRpc);
     const status = useQuery({ queryKey: ["dictation-status"], queryFn: () => getStatus({}), retry: false });
@@ -130,7 +139,7 @@ export function createSettingsScreen(controller: DictationController) {
     const [previewError, setPreviewError] = useState<string | null>(null);
 
     if (settings.status !== "ready") {
-      return <Text style={{ color: theme.colors.foreground }}>{settings.status === "loading" ? "Loading…" : "error" in settings ? settings.error : ""}</Text>;
+      return <Text style={{ color: theme.colors.foreground }}>{settings.status === "loading" ? t("loading") : "error" in settings ? settings.error : ""}</Text>;
     }
     const values = settings.values;
     const save = (patch: Partial<typeof values>) => settings.save({ ...values, ...patch }, settings.revision);
@@ -143,6 +152,28 @@ export function createSettingsScreen(controller: DictationController) {
     // The built-in engine installs on the first download, so the user only presses one button.
     const needsEngine = engine === "builtin" && s?.engineReady === false;
 
+    const base = `http://127.0.0.1:${values.speechServerPort}/v1`;
+    const serverToggle = (
+      <SettingsSelect
+        label={t("endpoint")}
+        hint={s?.speechServerError ?? base}
+        value={values.speechServer}
+        options={SPEECH_SERVER_OPTIONS}
+        onValueChange={(speechServer) => void save({ speechServer: speechServer as typeof values.speechServer }).then(() => status.refetch())}
+      />
+    );
+    const phoneGuide = (
+      <SettingsSection title={t("phone")}>
+        <SettingsCard>
+          <SettingsRow label="Paseo" hint={t("guide")} />
+          {mobile ? serverToggle : null}
+          <SettingsRow label={t("base")} hint={base} />
+          <SettingsRow label={t("key")} hint={t("local")} />
+          <SettingsRow label={t("model")} hint={values.model} />
+          {values.speechServerLog === "on" ? <SettingsRow label={t("log")} hint={t("recordingNotice")} /> : null}
+        </SettingsCard>
+      </SettingsSection>
+    );
     const sink = {
       get prompt() {
         return previewRef.current;
@@ -155,21 +186,22 @@ export function createSettingsScreen(controller: DictationController) {
 
     return (
       <>
-        <SettingsSection title="Speech model">
+        {mobile ? phoneGuide : null}
+        <SettingsSection title={t("modelTitle")}>
           <SettingsCard>
-            <SettingsSelect label="Model" value={values.model} options={MODEL_OPTIONS} onValueChange={(model) => void save({ model: model as "nano" | "2b" })} />
-            <SettingsSelect label="Language" value={values.language} options={LANGUAGES.map((l) => ({ ...l }))} onValueChange={(language) => void save({ language })} />
-            <SettingsSelect label="Latency" value={values.latency} options={LATENCY_OPTIONS} onValueChange={(latency) => void save({ latency: latency as typeof values.latency })} />
+            <SettingsSelect label={t("model")} value={values.model} options={MODEL_OPTIONS} onValueChange={(model) => void save({ model: model as "nano" | "2b" })} />
+            <SettingsSelect label={t("language")} value={values.language} options={LANGUAGES.map((l) => ({ ...l, label: t(`lang_${l.value}` as const) }))} onValueChange={(language) => void save({ language })} />
+            <SettingsSelect label={t("latency")} value={values.latency} options={LATENCY_OPTIONS} onValueChange={(latency) => void save({ latency: latency as typeof values.latency })} />
             <SettingsSelect
-              label="Run on"
-              hint="Accuracy is the same on the CPU. Use Nano there: 2B falls behind while you speak."
+              label={t("device")}
+              hint={t("deviceHelp")}
               value={values.device}
               options={DEVICE_OPTIONS}
               onValueChange={(device) => void save({ device: device as typeof values.device }).then(() => status.refetch())}
             />
             <SettingsSelect
-              label="Free memory"
-              hint="Unloads the model when you have not dictated for this long. The next press loads it again, which takes a few seconds."
+              label={t("unload")}
+              hint={t("unloadHelp")}
               value={values.unloadAfter}
               options={UNLOAD_OPTIONS}
               onValueChange={(unloadAfter) => void save({ unloadAfter: unloadAfter as typeof values.unloadAfter })}
@@ -195,21 +227,21 @@ export function createSettingsScreen(controller: DictationController) {
               />
             ) : (
               <SettingsAction
-                label={cached ? "Model files are on this computer" : noBuiltin2b ? "2B needs a GPU with the built-in engine" : "Model files are not downloaded"}
+                label={cached ? t("installed") : noBuiltin2b ? t("gpuRequired") : t("missing")}
                 hint={
                   cached
                     ? undefined
                     : downloadError
-                      ? `The download failed: ${downloadError} Press Download to try again; files already checked are kept.`
+                      ? t("downloadFail", { reason: downloadError })
                     : needsEngine
-                      ? (setupMessage ?? `Downloads ONNX Runtime from npm (about 115 MB, then trimmed to this computer's files) and the ONNX model files from Hugging Face (${size} GB) into the plugin's cache folder. Every file is pinned and checked. Nothing downloads until you press this.`)
+                      ? (setupMessage ?? t("installHelp", { size }))
                       : noBuiltin2b
-                      ? "On the CPU, choose Nano, or use the Python engine."
+                      ? t("chooseNano")
                       : engine === "python"
-                        ? `Downloads the pinned model revision from Hugging Face (CohereLabs, Apache-2.0) into the Hugging Face cache, ${size} GB. Nothing downloads until you press this.`
-                        : `Downloads ONNX files converted from Cohere Transcribe 2 (Apache-2.0) from one pinned Hugging Face revision, ${size} GB, and checks every file's SHA-256. Nothing downloads until you press this.`
+                        ? t("hfHelp", { size })
+                        : t("onnxHelp", { size })
                 }
-                actionLabel={cached ? "Downloaded" : needsEngine ? "Set up and download" : "Download"}
+                actionLabel={cached ? t("downloaded") : needsEngine ? t("install") : t("download")}
                 disabled={cached || (!s?.ok && !needsEngine) || Boolean(noBuiltin2b)}
                 onPress={() => {
                   setDownloadError(null);
@@ -223,11 +255,11 @@ export function createSettingsScreen(controller: DictationController) {
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="Engine">
+        <SettingsSection title={t("engine")}>
           <SettingsCard>
             <SettingsSelect
-              label="Engine"
-              hint="Both give the same words. Built-in needs no Python and uses any GPU on Windows through DirectML. Python needs an NVIDIA GPU for speed."
+              label={t("engine")}
+              hint={t("engineHelp")}
               value={engine}
               options={ENGINE_OPTIONS}
               onValueChange={(next) => void save({ engine: next as Engine }).then(() => status.refetch())}
@@ -245,14 +277,14 @@ export function createSettingsScreen(controller: DictationController) {
               />
             ) : needsEngine ? null : (
               <SettingsAction
-                label={engine === "python" ? "Set up Python for me" : "Reinstall the built-in engine"}
+                label={engine === "python" ? t("setupPy") : t("setupBuiltin")}
                 hint={
                   setupMessage ??
                   (engine === "python"
-                    ? "Creates a Python environment in the plugin's cache folder and installs PyTorch, transcribe2-streaming and sounddevice. Uses uv, and downloads a pinned uv from GitHub if you do not have it. About 3 GB with an NVIDIA GPU. Nothing installs until you press this."
-                    : "Downloads ONNX Runtime and a microphone library (pvrecorder) from npm again, into the plugin's cache folder. Each package is pinned and checked against its npm integrity hash, and no install scripts run.")
+                    ? t("pyHelp")
+                    : t("reHelp"))
                 }
-                actionLabel={s?.ok ? "Reinstall" : "Set up"}
+                actionLabel={s?.ok ? t("reinstall") : t("setup")}
                 onPress={() => {
                   setSetupMessage(null);
                   setSettingUp("reinstall");
@@ -264,15 +296,15 @@ export function createSettingsScreen(controller: DictationController) {
             <SettingsInput
               key={values.python}
               ref={pythonInput as never}
-              label="Python executable"
-              hint="Filled in by Set up. Or enter your own Python 3.11+ environment with transcribe2-streaming and sounddevice. See the README."
+              label={t("pythonPath")}
+              hint={t("pathHelp")}
               initialValue={values.python}
               placeholder="python"
               onChangeText={() => undefined}
             />
             <SettingsAction
-              label="Save and check"
-              actionLabel="Check"
+              label={t("saveCheck")}
+              actionLabel={t("check")}
               onPress={async () => {
                 const python = pythonInput.current?.getText().trim() || "python";
                 if (python !== values.python) await save({ python });
@@ -282,33 +314,27 @@ export function createSettingsScreen(controller: DictationController) {
               </>
             ) : null}
             <SettingsRow
-              label="Status"
+              label={t("status")}
               hint={
                 status.isFetching
-                  ? "Checking…"
+                  ? t("checking")
                   : !s
                     ? String(status.error ?? "")
                     : !s.ok
                       ? s.message
-                      : `${engine === "python" ? `Python ${s.python}` : s.python}\n${s.cuda ? `GPU: ${s.gpu}` : engine === "python" ? "No CUDA GPU: use Nano" : "CPU: use Nano"}\nMicrophone: ${s.microphone ?? "none found"}\nIn memory: ${memoryText(s)}`
+                      : `${engine === "python" ? `Python ${s.python}` : s.python}\n${s.cuda ? `GPU: ${s.gpu}` : engine === "python" ? t("noCuda") : t("cpuNano")}\n${t("microphone")}: ${s.microphone ?? t("noMic")}\n${t("memory")}: ${memoryText(t, s)}`
               }
-              error={s && !s.ok ? "Not ready" : undefined}
+              error={s && !s.ok ? t("notReady") : undefined}
             />
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="Speech server">
+        <SettingsSection title={t("speech")}>
           <SettingsCard>
+            {!mobile ? serverToggle : null}
             <SettingsSelect
-              label="OpenAI-compatible endpoint"
-              hint={`Transcribes recordings sent to http://127.0.0.1:${values.speechServerPort}/v1/audio/transcriptions with the model and language above. Only this computer can reach it. To use it for Paseo's own dictation, including the phone app, set the dictation provider to OpenAI with this base URL: http://127.0.0.1:${values.speechServerPort}/v1. Any API key works. The model field can be nano or 2b.`}
-              value={values.speechServer}
-              options={SPEECH_SERVER_OPTIONS}
-              onValueChange={(speechServer) => void save({ speechServer: speechServer as typeof values.speechServer }).then(() => status.refetch())}
-            />
-            <SettingsSelect
-              label="Log transcripts"
-              hint="Keeps the time, model, length and text of each request in speech-server.log, and the received audio (the newest 200) in speech-server-audio, both in the plugin's cache folder (~/.cache/paseo-live-dictation). Nothing leaves this computer. The daemon log gets only the length and timing."
+              label={t("log")}
+              hint={t("logHelp")}
               value={values.speechServerLog}
               options={LOG_OPTIONS}
               onValueChange={(speechServerLog) => void save({ speechServerLog: speechServerLog as typeof values.speechServerLog })}
@@ -316,19 +342,19 @@ export function createSettingsScreen(controller: DictationController) {
             <SettingsInput
               key={`port-${values.speechServerPort}`}
               ref={portInput as never}
-              label="Port"
-              hint={s?.speechServerError ? `Could not start: ${s.speechServerError}` : portError ?? "A number from 1024 to 65535."}
-              error={s?.speechServerError ? "Not running" : portError ? "Invalid port" : undefined}
+              label={t("port")}
+              hint={s?.speechServerError ? `${t("serverFail")}: ${s.speechServerError}` : portError ?? t("range")}
+              error={s?.speechServerError ? t("notRunning") : portError ? t("invalid") : undefined}
               initialValue={String(values.speechServerPort)}
               placeholder="8791"
               onChangeText={() => setPortError(null)}
             />
             <SettingsAction
-              label="Save port"
-              actionLabel="Save"
+              label={t("savePort")}
+              actionLabel={t("save")}
               onPress={async () => {
                 const port = Number(portInput.current?.getText().trim());
-                if (!Number.isInteger(port) || port < 1024 || port > 65535) return setPortError("Enter a whole number from 1024 to 65535.");
+                if (!Number.isInteger(port) || port < 1024 || port > 65535) return setPortError(t("number"));
                 if (port !== values.speechServerPort) await save({ speechServerPort: port });
                 await status.refetch();
               }}
@@ -336,11 +362,12 @@ export function createSettingsScreen(controller: DictationController) {
           </SettingsCard>
         </SettingsSection>
 
-        <SettingsSection title="Try it">
+        {!mobile ? phoneGuide : null}
+        {!mobile ? <SettingsSection title={t("tryIt")}>
           <SettingsCard>
             <SettingsAction
-              label={phase === "idle" ? "Speak into this computer's microphone" : phase === "listening" ? "Listening" : "Working…"}
-              actionLabel={phase === "idle" ? "Start" : "Stop"}
+              label={phase === "idle" ? t("speak") : phase === "listening" ? t("listen") : t("working")}
+              actionLabel={phase === "idle" ? t("start") : t("stop")}
               disabled={phase === "loading" || phase === "finishing" || (phase === "idle" && !cached)}
               onPress={async () => {
                 setPreviewError(null);
@@ -354,10 +381,10 @@ export function createSettingsScreen(controller: DictationController) {
                 }
               }}
             />
-            <SettingsRow label="Transcript" hint={preview || "Text appears here while you speak."} error={previewError ?? (phase === "idle" ? live.error : null) ?? undefined} />
+            <SettingsRow label={t("result")} hint={preview || t("placeholder")} error={previewError ?? (phase === "idle" ? live.error : null) ?? undefined} />
             {phase !== "idle" && controller.isOwner(owner) ? <LivePanel state={live} theme={theme} /> : null}
           </SettingsCard>
-        </SettingsSection>
+        </SettingsSection> : null}
       </>
     );
   };

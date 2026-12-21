@@ -1,3 +1,4 @@
+import { messages } from "./client/i18n";
 import { useSettings, type PluginClientContext, type PluginComposerPillItemProps } from "@getpaseo/plugin/client";
 import { dictationSettings } from "./shared/dictation";
 import { useSyncExternalStore } from "react";
@@ -12,7 +13,7 @@ export default function contribute(client: PluginClientContext) {
   const cleanups = [
     client.addComposerItem({ id: "dictate", Component: createDictateItem(controller) }),
     // Paseo's own dictation is Mod+D and voice mode Mod+Shift+D. The composer item handles it.
-    client.addAction({ id: TOGGLE_ACTION, title: "Live Dictation: start or stop", context: "global" }),
+    client.addAction({ id: TOGGLE_ACTION, title: messages.message("toggle"), context: "global" }),
     client.addKeybinding({ action: TOGGLE_ACTION, combo: "Mod+Alt+D" }),
     client.addSettingsScreen({
       id: "settings",

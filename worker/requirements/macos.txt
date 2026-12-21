@@ -1393,9 +1393,9 @@ torch==2.11.0 \
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73 \
     --hash=sha256:cefd0eca11b2a37a3aee776544d4f4ae913f02688135b5556b8788dfa474afc4
-transcribe2-streaming==0.2.0 \
-    --hash=sha256:b5def6a4490e050a045ed714d2b6b575b1a08024fccd7496f45937812b2e8311 \
-    --hash=sha256:e6b8854f876a29ae6aea1b2a47894ba79f95a54ba5e1edd9ec99109df00437b6
+transcribe2-streaming==0.2.1 \
+    --hash=sha256:6b24ad7932f8f09c97e0d5a991c6f8b1eb40d59cf6ffdbb77ac4c720ed3bef34 \
+    --hash=sha256:a4ce052df6c257c0f4f2b554a3179b9ab60a6ec19ccd40d5758a67bb620b35c3
 transformers==5.27.1 \
     --hash=sha256:856be8089a0902c0f5e4fdeadd1b45ce214d91b1a4ade4fb7ad99d262e4e0c4f \
     --hash=sha256:fa82934c056b7cbec8f5db14b2a9ed6ea80ca9e61594f35e434ce208ed5f3ca8

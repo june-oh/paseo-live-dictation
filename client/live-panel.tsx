@@ -1,3 +1,4 @@
+import { useMessages, type Translate } from "./i18n";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, Text, View } from "react-native";
@@ -93,16 +94,16 @@ function useLoadingSeconds(loading: boolean): number {
  * How long the wait should be. Measured on an RTX 4090: Nano is ready about 7 s after a cold press,
  * 2B about 6 s after that. After one load, the time it actually took here.
  */
-function loadHint(last: number | null, model: string, seconds: number): string {
+function loadHint(t: Translate, last: number | null, model: string, seconds: number): string {
   const expected = last ?? (model === "2b" ? 15 : 10);
-  if (seconds > expected + 10) return "Taking longer than usual";
-  return last !== null ? `Took ${last} s last time` : `First start takes about ${expected} s`;
+  if (seconds > expected + 10) return t("longWait");
+  return last !== null ? t("lastTime", { seconds: last }) : t("firstTime", { seconds: expected });
 }
 
-function statusText(state: DictationState): string {
-  if (state.phase === "loading") return "Loading";
-  if (state.phase === "finishing") return "Finishing";
-  return "Listening";
+function statusText(t: Translate, state: DictationState): string {
+  if (state.phase === "loading") return t("loading");
+  if (state.phase === "finishing") return t("finishing");
+  return t("listen");
 }
 
 /**
@@ -127,13 +128,14 @@ export function LivePanel({
   /** The model in settings; differs from the listening one until the next dictation. */
   chosenModel?: string | null;
 }) {
+  const { t } = useMessages();
   const c = theme.colors;
   const name = (m: string) => MODEL_LABELS[m as keyof typeof MODEL_LABELS]?.short ?? m;
   const model = state.model ? name(state.model) : null;
   const next = chosenModel && state.model && chosenModel !== state.model ? name(chosenModel) : null;
   const memory = memoryLabel(state);
   const modelText = model
-    ? `${model}${memory ? ` · ${memory}` : ""}${next ? ` → ${next} next time` : state.notice ? ` · ${state.notice}` : ""}`
+    ? `${model}${memory ? ` · ${memory}` : ""}${next ? ` → ${t("nextModel", { model: next })}` : state.notice ? ` · ${state.notice}` : ""}`
     : null;
   const listening = state.phase === "listening";
   const loading = state.phase === "loading";
@@ -143,7 +145,7 @@ export function LivePanel({
     return (
       <View
         accessibilityRole="summary"
-        accessibilityLabel={`Live Dictation is loading ${loadingName}`}
+        accessibilityLabel={t("loadingModel", { model: loadingName })}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -159,15 +161,15 @@ export function LivePanel({
       >
         <PulsingDot color={c.statusWarning} />
         <Text style={{ fontSize: 12, color: c.foreground }}>
-          Loading {loadingName}…{seconds > 0 ? ` ${seconds} s` : ""}
+          {t("loadingModel", { model: loadingName })}{seconds > 0 ? ` ${seconds} s` : ""}
         </Text>
         <Text style={{ fontSize: 12, color: c.foregroundMuted }} numberOfLines={1}>
-          {loadHint(state.lastLoadSeconds, chosenModel ?? "nano", seconds)}
+          {loadHint(t, state.lastLoadSeconds, chosenModel ?? "nano", seconds)}
         </Text>
         {onCancel ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Cancel dictation"
+            accessibilityLabel={t("cancelDictation")}
             onPress={onCancel}
             style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
               height: 22,
@@ -179,7 +181,7 @@ export function LivePanel({
               borderColor: c.border,
             })}
           >
-            <Text style={{ fontSize: 12, color: c.foreground }}>Cancel</Text>
+            <Text style={{ fontSize: 12, color: c.foreground }}>{t("cancel")}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -188,7 +190,7 @@ export function LivePanel({
   return (
     <View
       accessibilityRole="summary"
-      accessibilityLabel={`Live Dictation ${statusText(state).toLowerCase()}${model ? `, ${model}` : ""}`}
+      accessibilityLabel={`Live Dictation ${statusText(t, state).toLowerCase()}${model ? `, ${model}` : ""}`}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -204,11 +206,11 @@ export function LivePanel({
     >
       {listening ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent }} /> : null}
       <Waveform levels={state.levels} bars={state.bars} color={listening ? c.accent : c.foregroundMuted} live={listening} />
-      <Text style={{ fontSize: 12, color: listening ? c.accent : c.foreground }}>{statusText(state)}</Text>
+      <Text style={{ fontSize: 12, color: listening ? c.accent : c.foreground }}>{statusText(t, state)}</Text>
       {modelText && onPickModel ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Dictation model: ${modelText}. Change model`}
+          accessibilityLabel={t("changeModel", { model: modelText })}
           onPress={onPickModel}
           style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
             flexDirection: "row",
@@ -233,7 +235,7 @@ export function LivePanel({
       {onStop && listening ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Stop dictation"
+          accessibilityLabel={t("stopDictation")}
           onPress={onStop}
           style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
             height: 22,
@@ -245,7 +247,7 @@ export function LivePanel({
             borderColor: c.border,
           })}
         >
-          <Text style={{ fontSize: 12, color: c.foreground }}>Stop</Text>
+          <Text style={{ fontSize: 12, color: c.foreground }}>{t("stop")}</Text>
         </Pressable>
       ) : null}
     </View>

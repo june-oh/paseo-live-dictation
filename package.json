@@ -1,7 +1,7 @@
 {
   "name": "live-dictation",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -21,7 +21,8 @@
   ],
   "scripts": {
     "embed-worker": "node scripts/embed-worker.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test scripts/mobile.test.mjs scripts/shared-host.test.mjs"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.20.2",
@@ -33,6 +34,6 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "Local, live speech-to-text (STT/ASR) voice dictation: words appear in the composer while you speak, with Cohere Transcribe 2 on your own computer.",
+  "description": "Local speech-to-text (ASR) voice input with Cohere Transcribe 2. Dictate live on desktop or use Paseo’s phone microphone with the OpenAI-compatible server.",
   "license": "Apache-2.0"
 }

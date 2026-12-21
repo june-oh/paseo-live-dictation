@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { Transform } from "node:stream";
@@ -100,13 +100,26 @@ export function onnxRuntimeReady(): boolean {
   return PACKAGES.every((p) => installedVersion(p.name) === p.version) && existsSync(nativeBinding());
 }
 
+// VoiceInput can start the same worker while Paseo is opening its connection.
+// Publish complete files so a concurrent import cannot read a truncated module.
+function publishModule(file: string, source: string) {
+  if (existsSync(file) && readFileSync(file, "utf8") === source) return;
+  const tmp = file + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(tmp, source, { flag: "wx" });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
 /** Writes the worker next to its node_modules, so Node finds the packages, and returns its path. */
 export function onnxWorkerPath(): string {
   const dir = nodeDir();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "engine.mjs"), ONNX_ENGINE, "utf8");
+  publishModule(join(dir, "engine.mjs"), ONNX_ENGINE);
   const file = join(dir, "worker.mjs");
-  writeFileSync(file, ONNX_WORKER, "utf8");
+  publishModule(file, ONNX_WORKER);
   return file;
 }
 

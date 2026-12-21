@@ -58,9 +58,8 @@ export default function contribute(server: PluginServerContext) {
     return { ...state.values, kind, engine };
   }
 
-  // After the chosen idle time the worker quits, which frees the model's GPU memory and RAM.
-  async function unloadLater() {
-    const { unloadAfter } = await current();
+  // Release our connection after inactivity. Other clients may still need the model.
+  function unloadLater(unloadAfter: string) {
     worker.unloadAfter(unloadAfter === "never" ? null : Number(unloadAfter) * 60_000);
   }
 
@@ -75,8 +74,8 @@ export default function contribute(server: PluginServerContext) {
     // Checking the status should not start a worker that stays in memory.
     const wasRunning = worker.running;
     const s = await worker.status(engine);
-    if (wasRunning) void unloadLater().catch(() => undefined);
-    else worker.quitIfIdle(30_000);
+    // Polling the settings screen is not dictation activity.
+    if (!wasRunning) worker.quitIfIdle(30_000);
     if (!s.package) return { ok: false, engine: kind, message: String(s.message ?? "The speech worker is not available.") };
     return {
       ok: true,
@@ -98,11 +97,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(stopRpc, ({ id }) => ({ ok: worker.stop(id) }));
 
   const warm = async () => {
-    const { engine, model } = await current();
+    const { engine, model, unloadAfter } = await current();
     // Before setup there is nothing to load, and the worker would only fail to start.
     if (engine.kind === "builtin" && !onnxRuntimeReady()) return;
     worker.warm(engine, model === "nano" ? ["nano"] : ["nano", model]);
-    await unloadLater();
+    unloadLater(unloadAfter);
   };
   server.handle(warmRpc, async () => {
     await warm();
@@ -119,6 +118,7 @@ export default function contribute(server: PluginServerContext) {
       const t0 = Date.now();
       // With Log transcripts on, the received audio is kept too, to check what the client sent.
       const audio = s.speechServerLog === "on" ? await keepAudio(path) : null;
+      unloadLater(s.unloadAfter);
       try {
         const out = await worker.transcribe(s.engine, { id, path, ...used });
         // The daemon log gets one line without the text; the text goes to a local file only when asked.
@@ -131,8 +131,6 @@ export default function contribute(server: PluginServerContext) {
       } catch (err) {
         console.log(`live-dictation: speech server ${used.model} failed after ${((Date.now() - t0) / 1000).toFixed(2)} s: ${err instanceof Error ? err.message : String(err)}`);
         throw err;
-      } finally {
-        void unloadLater().catch(() => undefined);
       }
     },
     async () => (await current()).kind === "builtin",
@@ -159,7 +157,7 @@ export default function contribute(server: PluginServerContext) {
   // The subscription stays open until the worker reports `stopped`, so the words decoded after
   // the user presses stop still reach the composer. Releasing the subscription cancels instead.
   server.handle(listenSubscription, async ({ id }, { push, signal }) => {
-    const { engine, model, language, latency, device } = await current();
+    const { engine, model, language, latency, device, unloadAfter } = await current();
     // Released while the settings were read: never turn the microphone on.
     if (signal.aborted) return;
     // 2B on the CPU gets its own message from the worker.
@@ -201,6 +199,7 @@ export default function contribute(server: PluginServerContext) {
       };
       signal.addEventListener("abort", onAbort, { once: true });
       try {
+        unloadLater(unloadAfter);
         worker.listen(
           engine,
           { id, model, language, latency, source: "mic" },

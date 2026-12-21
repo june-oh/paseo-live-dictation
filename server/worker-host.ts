@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import { spawnProcess, terminateProcess } from "@getpaseo/plugin/server";
 import { modelStamps, modelsDir, onnxWorkerPath } from "./onnx";
@@ -33,9 +33,30 @@ function pythonEnv(offline: boolean, device = "auto"): NodeJS.ProcessEnv {
   };
 }
 
-/** One long-lived Python process, so a model loads into GPU memory once. */
+// The companion app registers a per-user path. Never search PATH or the current directory.
+function bridgePath(): string | undefined {
+  if (process.platform !== "win32") return;
+  let file = process.env.LIVE_DICTATION_BRIDGE;
+  if (file === undefined) {
+    try {
+      file = readFileSync(join(cacheDir(), "bridge.path"), "utf8").trim();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw err;
+    }
+  }
+  if (!file) return;
+  if (!isAbsolute(file) || !/^[A-Za-z]:[\\/].+\.mjs$/i.test(file))
+    throw new Error("Expected a local absolute .mjs path for the speech bridge.");
+  if (existsSync(file)) return file;
+  if (process.env.LIVE_DICTATION_BRIDGE) throw new Error("The configured speech bridge is missing.");
+  return; // Companion uninstalled. Standalone ONNX still works.
+}
+
+/** Own one worker or one connection to the shared worker. */
 export class WorkerHost {
   private child: ChildProcessWithoutNullStreams | null = null;
+  private bridged = false;
   private key = "";
   private device = "auto";
 
@@ -45,7 +66,7 @@ export class WorkerHost {
     this.device = device;
     // During dictation the worker quits when the session ends instead, unless the device is
     // changed back to the one the worker runs on.
-    if (this.sessions.size === 0) this.dispose();
+    if (!this.busy) this.dispose();
     else this.restartWhenIdle = this.device !== this.childDevice;
   }
   private childDevice = "auto";
@@ -58,6 +79,10 @@ export class WorkerHost {
   private unloadTimer: ReturnType<typeof setTimeout> | null = null;
   private idleMs: number | null = null;
 
+  private get busy() {
+    return this.sessions.size > 0 || this.jobs.size > 0;
+  }
+
   /**
    * Quits the worker after `ms` with no dictation, freeing its GPU memory and RAM. Null keeps it.
    * The clock restarts after every session; the next press starts a new worker.
@@ -69,10 +94,10 @@ export class WorkerHost {
 
   /** Quits after `ms` unless something uses the worker first; leaves the idle setting alone. */
   quitIfIdle(ms: number) {
-    if (this.unloadTimer || !this.child || this.sessions.size > 0) return;
+    if (this.unloadTimer || !this.child || this.busy) return;
     this.unloadTimer = setTimeout(() => {
       this.unloadTimer = null;
-      if (this.sessions.size === 0 && this.jobs.size === 0) this.dispose();
+      if (!this.busy) this.dispose();
     }, ms);
     this.unloadTimer.unref?.();
   }
@@ -80,29 +105,26 @@ export class WorkerHost {
   private armUnload() {
     if (this.unloadTimer) clearTimeout(this.unloadTimer);
     this.unloadTimer = null;
-    if (this.idleMs === null || !this.child || this.sessions.size > 0 || this.jobs.size > 0) return;
-    this.unloadTimer = setTimeout(() => {
-      this.unloadTimer = null;
-      if (this.sessions.size === 0 && this.jobs.size === 0) this.dispose();
-    }, this.idleMs);
-    this.unloadTimer.unref?.();
+    if (this.idleMs !== null) this.quitIfIdle(this.idleMs);
   }
 
   private start(engine: Engine): ChildProcessWithoutNullStreams {
     const key = engineKey(engine);
     if (this.child && this.key === key) return this.child;
     // A different engine replaces the worker: answer whatever the old one still owed.
-    this.failPending("The speech worker restarted with a different engine.");
-    this.dispose();
+    this.dispose("The speech worker restarted with a different engine.");
+    const bridge = engine.kind === "builtin" ? bridgePath() : undefined;
+    const worker = engine.kind === "builtin" ? onnxWorkerPath() : "";
     const [command, args, env] =
       engine.kind === "python"
         ? [engine.python, ["-u", workerPath()], pythonEnv(true, this.device)]
         : [
             // Paseo's own runtime: Electron acts as plain Node with ELECTRON_RUN_AS_NODE.
             process.execPath,
-            [onnxWorkerPath()],
+            [bridge ?? worker],
             {
               ...process.env,
+              ...(bridge ? { LIVE_DICTATION_WORKER: worker } : {}),
               ELECTRON_RUN_AS_NODE: "1",
               LIVE_DICTATION_DEVICE: this.device,
               LIVE_DICTATION_MODELS: modelsDir(),
@@ -110,6 +132,7 @@ export class WorkerHost {
             },
           ];
     const child = spawnProcess(command, args, { stdio: "pipe", env, shell: false });
+    this.bridged = !!bridge;
     this.child = child;
     this.childDevice = this.device;
     this.key = key;
@@ -125,12 +148,15 @@ export class WorkerHost {
     });
     const fail = (message: string) => {
       if (this.child !== child) return;
-      this.child = null;
       const detail = this.stderrTail.filter((l) => l.trim()).slice(-3).join("\n");
-      this.failPending(detail ? `${message}\n${detail}` : message);
+      this.dispose(detail ? `${message}\n${detail}` : message);
     };
     child.on("error", (err) => fail(`Could not start ${command}: ${err.message}`));
-    child.on("exit", (code) => fail(`The speech worker exited (code ${code}).`));
+    child.stdin.on("error", (err) => fail(`Speech worker disconnected: ${err.message}`));
+    // The relay can pass stderr down to a long-lived broker. Once stdout ends
+    // all JSON events have been consumed, even if "close" is still pending.
+    if (bridge) child.stdout.on("end", () => fail("The speech bridge exited."));
+    child.on("close", (code) => fail(`The speech worker exited (code ${code}).`));
     return child;
   }
 
@@ -167,7 +193,6 @@ export class WorkerHost {
 
   /** If the worker died, stdin reports an error; the exit handler already tells the user. */
   private write(child: ChildProcessWithoutNullStreams, command: Record<string, unknown>) {
-    if (!child.stdin.listenerCount("error")) child.stdin.on("error", () => undefined);
     child.stdin.write(JSON.stringify(command) + "\n");
   }
 
@@ -175,7 +200,17 @@ export class WorkerHost {
     return new Promise((resolve) => {
       try {
         const child = this.start(engine); // may replace the worker, so wait to queue until after
-        this.statusWaiters.push(resolve);
+        // A failed relay can leave the pipes open without answering. Keep its
+        // slot in FIFO order if a recording prevents us from closing it.
+        const timer = setTimeout(() => {
+          resolve({ type: "status", package: false, message: "Speech worker status timed out." });
+          if (this.child === child && !this.busy) this.dispose("Speech worker status timed out.");
+        }, 60_000);
+        timer.unref?.();
+        this.statusWaiters.push((event) => {
+          clearTimeout(timer);
+          resolve(event);
+        });
         this.write(child, { cmd: "status" });
       } catch (err) {
         resolve({ type: "status", package: false, message: String(err) });
@@ -192,7 +227,7 @@ export class WorkerHost {
     this.sessions.set(command.id, (event) => {
       if (event.type === "stopped") {
         this.sessions.delete(command.id);
-        if (this.restartWhenIdle && this.sessions.size === 0) this.dispose();
+        if (this.restartWhenIdle && !this.busy) this.dispose();
         else this.armUnload();
       }
       onEvent(event);
@@ -211,7 +246,8 @@ export class WorkerHost {
         const done = (event: WorkerEvent) => {
           clearTimeout(timer);
           this.jobs.delete(command.id);
-          this.armUnload();
+          if (this.restartWhenIdle && !this.busy) this.dispose();
+          else this.armUnload();
           if (typeof event.error === "string") reject(new Error(event.error));
           else resolve({ text: String(event.text ?? ""), ...(typeof event.language === "string" ? { language: event.language } : {}), ...(typeof event.duration === "number" ? { duration: event.duration } : {}) });
         };
@@ -264,10 +300,20 @@ export class WorkerHost {
     this.unloadTimer = null;
     this.restartWhenIdle = false;
     const child = this.child;
+    const bridged = this.bridged;
     this.child = null;
     // The exit handler ignores a worker that is no longer current, so answer what it owed here.
     this.failPending(reason);
     if (child) {
+      // terminateProcess uses taskkill /T on Windows. A broker started by this
+      // bridge may still have other clients, so only close our own process.
+      if (bridged) {
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        return;
+      }
       void terminateProcess(child).catch((err: unknown) => {
         // Taskkill failed: the process, and so the microphone, may still be running. Say so in the log.
         console.error(`live-dictation: could not stop the speech worker (pid ${child.pid}): ${err instanceof Error ? err.message : String(err)}`);

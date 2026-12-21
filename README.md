@@ -20,6 +20,16 @@ Live Dictation is a [Paseo](https://paseo.sh) plugin, listed on the [Paseo plugi
 - **English, Korean and 12 more languages, detected automatically.** English and Korean are tested. The model also covers Japanese, Chinese, Arabic, Vietnamese and eight European languages.
 - **Your words stay in place.** Click elsewhere or edit the prompt while you talk, and the next words still follow the earlier ones.
 
+[iPhone and Android](#iphone-and-android) · [한국어](OVERVIEW.ko.md) · [日本語](OVERVIEW.ja.md) · [简体中文](OVERVIEW.zh-CN.md)
+
+## Windows worker sharing
+
+The built-in engine runs on its own by default. On Windows, a separately installed companion can register an absolute local path to a trusted Node bridge in the plugin cache file `bridge.path`. The `LIVE_DICTATION_BRIDGE` environment variable takes precedence. The bridge runs as the current user. Only use a bridge you trust. This plugin does not download it.
+
+With the companion connected, both apps can reuse one model worker. One dictation runs at a time. An idle client releases its connection without stopping the other app. Without the companion, leave the path unset. CPU and GPU workers stay separate.
+
+See the [changelog](CHANGELOG.md) for release notes.
+
 ## Install
 
 1. Add the plugin:
@@ -72,9 +82,31 @@ Its local recognizer is Parakeet. The default model is English only, and the mul
 
 Live Dictation uses Transcribe 2 instead, which covers 14 languages including those four. On FLEURS with the 2B model, transcribe2-streaming measured 2.14% CER in Korean at 0.26 s delay and 7.02% WER in English at 0.69 s. Its settings were chosen on Korean and used unchanged for English. The [results page](https://june-oh.github.io/transcribe2-streaming/) has the method and the comparisons.
 
-### What comes next
+## iPhone and Android
 
-Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I plan to open a pull request to Paseo so that its own dictation, including the iOS and Android apps, can use it. The plugin cannot reach the phone apps today, because it records the microphone of the daemon's computer.
+Use Paseo’s microphone button on your phone. The plugin button records the computer’s microphone, so it stays hidden on phones. Your words appear after you stop recording.
+
+1. Download Nano or 2B in Live Dictation settings and turn on **Speech server**.
+2. In Paseo’s Voice settings, choose **OpenAI** for dictation. Set the base URL to `http://127.0.0.1:8791/v1`. If you changed the port, copy the URL shown in the plugin settings.
+3. Enter `local` as the API key and `nano` or `2b` as the model.
+
+OpenAI refers to the API format. With this URL, the connected computer transcribes the audio locally. You do not need an OpenAI account or paid key. Keep the server on loopback. The built-in engine reads WAV directly and uses FFmpeg on the host for compressed audio. The interface follows Paseo’s language. You can choose the spoken language separately.
+
+## 한국어
+
+Live Dictation은 컴퓨터 마이크에 대고 말하는 동안 Paseo 입력창에 글을 입력합니다. Cohere Transcribe 2로 실시간 받아쓰기가 가능하도록 스트리밍 방식을 직접 구현했습니다.
+
+### iPhone과 Android에서 쓰는 법
+
+휴대폰에서는 Paseo 입력창의 기본 마이크 버튼을 누르세요. 녹음을 멈추면 연결된 컴퓨터에서 음성을 인식하고 입력창에 글이 나타납니다. 플러그인의 실시간 받아쓰기 버튼은 컴퓨터 마이크를 사용하므로 휴대폰에서는 보이지 않습니다.
+
+1. 연결한 컴퓨터에서 Live Dictation 설정을 열고 Nano나 2B를 내려받은 뒤 음성 서버를 켜세요.
+2. Paseo 음성 설정에서 받아쓰기 제공자로 OpenAI를 선택하세요. 기본 URL은 `http://127.0.0.1:8791/v1`입니다. 포트를 바꿨다면 설정에 표시된 주소를 쓰세요.
+3. API 키에는 `local`을 입력하고 모델에는 `nano` 또는 `2b`를 입력하세요.
+
+여기서 OpenAI는 API 형식을 가리킵니다. 위 주소를 쓰면 녹음은 연결한 컴퓨터에서 처리하며 OpenAI 계정이나 유료 키가 필요 없습니다. 음성 서버에는 같은 컴퓨터에서만 접속할 수 있습니다.
+
+일반 PCM WAV는 그대로 인식합니다. M4A, AAC, MP3, Ogg, WebM, 3GP, AMR, FLAC 등은 연결한 컴퓨터에 FFmpeg가 필요합니다. 화면 언어는 Paseo 설정을 따릅니다. 받아쓰기 언어는 따로 선택할 수 있습니다.
 
 ### What you see
 
@@ -154,11 +186,11 @@ Settings also has **Try it**, which checks the microphone without touching a pro
 
 With **Speech server** on, the plugin answers `POST http://127.0.0.1:8791/v1/audio/transcriptions` in the format of the OpenAI transcription API. It decodes each recording offline with the model and language from the settings. The `model` field can name `nano` or `2b` for one request.
 
-Paseo's own dictation can use it. Paseo's built-in dictation is the one that works in the iOS and Android apps, because the app sends the audio to the daemon. In Paseo's dictation settings, choose the OpenAI provider, set the base URL to `http://127.0.0.1:8791/v1`, and enter any API key. Phone dictation then runs on Transcribe 2 on this computer. Text appears after you stop, as with any batch provider.
+See [iPhone and Android](#iphone-and-android) to connect Paseo’s built-in microphone.
 
 - It listens on 127.0.0.1 only. Requests from web pages are refused, and requests need an Authorization header (any key).
 - Each request adds one line to the daemon log: model, audio length and time taken, never the text. With **Log transcripts** on, the text also goes to `~/.cache/paseo-live-dictation/speech-server.log`, one JSON line per request, and the received audio to `speech-server-audio` next to it (the newest 200 files).
-- The built-in engine reads WAV files. The Python engine also reads mp3 and other formats.
+- The built-in engine reads WAV directly and converts compressed recordings with FFmpeg from PATH. The Python engine also reads mp3 and other formats.
 - While a dictation runs here, it answers 503. Recordings are decoded one at a time.
 - To run the same endpoint on another computer, such as a GPU server, use `transcribe2-serve` from the [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming#openai-compatible-server) package.
 
@@ -181,7 +213,7 @@ Paseo's own dictation can use it. Paseo's built-in dictation is the one that wor
 - The plugin cannot lock or gray out the prompt box while you dictate, because Paseo's plugin API has no such control. You can still type during dictation. The dictated words stay together where they started.
 - Automatic language detection decides from the first words. If they come out in the wrong language, pick the language in the settings.
 - The listening row appears above existing agent chats. In a new-agent draft, Paseo shows no plugin row, so only the red button shows that it records.
-- The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine, so the button is hidden in the iOS and Android apps.
+- The desktop plugin button uses the daemon computer’s microphone. A remote daemon records the remote machine, so the button is hidden in the iOS and Android apps.
 
 ### Development
 

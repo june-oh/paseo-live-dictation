@@ -1,6 +1,24 @@
 Live Dictation adds a button to the Paseo composer. While you speak, each word goes into the prompt as soon as it is final. Recognition runs on your own computer with Cohere Transcribe 2, which covers 14 languages. English and Korean are tested, and the model also covers Japanese, Chinese, Arabic and others.
 
-## Why
+## iPhone and Android
+
+Use Paseo’s microphone button on your phone. The plugin button records the computer’s microphone, so it stays hidden on phones. Your words appear after you stop recording.
+
+1. Download Nano or 2B in Live Dictation settings and turn on **Speech server**.
+2. In Paseo’s Voice settings, choose **OpenAI** for dictation. Set the base URL to `http://127.0.0.1:8791/v1`. If you changed the port, copy the URL shown in the plugin settings.
+3. Enter `local` as the API key and `nano` or `2b` as the model.
+
+OpenAI refers to the API format. With this URL, the connected computer transcribes the audio locally. You do not need an OpenAI account or paid key. Keep the server on loopback. The built-in engine reads WAV directly and uses FFmpeg on the host for compressed audio. The interface follows Paseo’s language. You can choose the spoken language separately.
+
+## If phone dictation returns no text
+
+- Connect your phone to the computer that hosts the model. The daemon uses 127.0.0.1 on that computer. You do not need to open a router port or visit the URL in your phone browser.
+- Stop any active desktop dictation before trying again. The first request can take longer while the model loads.
+- The built-in engine reads standard PCM WAV directly. For M4A, AAC, MP3, Ogg, WebM, 3GP, AMR, FLAC and other compressed recordings, install FFmpeg on the host and make sure it is on PATH. The server detects the recording format from the file contents. Codec support depends on your FFmpeg build. The upload and the decoded WAV each have a 50 MB limit.
+
+## Desktop dictation
+
+### Why
 
 Paseo's built-in dictation shows the text only after you stop talking, and in my use some words never reached the prompt. Here you see each word while you speak, so you can fix a mistake right away. Transcribe 2 also covers Korean, Japanese, Chinese and Arabic, where Paseo's local dictation offers only whisper-base.
 
@@ -8,11 +26,15 @@ Paseo's built-in dictation shows the text only after you stop talking, and in my
 
 The button starts a speech worker on the daemon's computer. It records that computer's default microphone and runs the streaming method of [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The built-in engine runs it with ONNX Runtime inside Paseo, so it needs no Python. The Python engine runs the original PyTorch package. The plugin never rewrites text it has inserted.
 
-Audio stays on that computer. The plugin sends nothing to a speech service. The recognized text goes to the Paseo app you dictate from, which is another computer only if that app is connected to a remote daemon.
+For desktop dictation, audio stays on that computer. The plugin sends nothing to a speech service. The recognized text goes to the Paseo app you dictate from, which is another computer only if that app is connected to a remote daemon.
 
 While it records, the toolbar button turns into a red stop icon. Above existing agent chats, a red row shows a waveform, the model and the memory it holds. Press stop to insert the last words, or send the message, which also closes the microphone.
 
 ## What it runs and stores
+
+On Windows, an optional companion app can register a local Node script in the plugin cache file `bridge.path`. The environment variable `LIVE_DICTATION_BRIDGE` overrides that path. The plugin runs the script as the current user to share an ONNX worker. Only use a trusted script. The plugin runs independently when no bridge is configured.
+
+The optional OpenAI-compatible server accepts recordings at `POST /v1/audio/transcriptions` on 127.0.0.1. It requires an Authorization header but does not verify the key. It removes temporary files after each request. If you enable transcript logging, it keeps the text and the latest 200 recordings in the plugin cache. For compressed audio the built-in engine runs FFmpeg from PATH. It does not install FFmpeg.
 
 - Nothing is installed until you press Set up and download in the plugin settings. Everything goes into `~/.cache/paseo-live-dictation`, and the plugin deletes files only inside that folder.
 - Built-in engine: the button downloads onnxruntime-node 1.31.1, onnxruntime-common 1.31.1 and @picovoice/pvrecorder-node 1.2.9 from registry.npmjs.org, about 115 MB. Each tarball must match its npm integrity hash, and no install scripts run. ONNX Runtime ships files for every operating system, so the plugin keeps only this computer's, about 75 MB on disk. The worker runs with Paseo's own executable. Model files come from one pinned Hugging Face revision of june-oh/transcribe2-onnx, and every file must match the SHA-256 listed in the plugin.
@@ -42,13 +64,9 @@ While it records, the toolbar button turns into a red stop icon. Above existing 
 
 - One dictation runs at a time on a daemon.
 - The first press loads the model. Nano takes about 7 s on an RTX 4090 and longer on slower machines. The same wait comes back after the worker frees its memory.
-- The microphone closes by itself after a minute of silence.
+- The desktop microphone closes by itself after a minute of silence.
 - Plugins cannot lock the prompt box. You can type while dictating, and the dictated words stay where they started.
-- The plugin uses only the microphone of the daemon's computer. A remote daemon records the remote machine.
-
-## What comes next
-
-Nano is small: about 0.9 GB to download and about 1 GB of memory once loaded. I plan to open a pull request to Paseo so that its own dictation, including the iOS and Android apps, can use it.
+- The desktop button uses the microphone of the daemon’s computer. A remote daemon records the remote machine.
 
 ## Feedback
 

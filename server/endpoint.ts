@@ -1,3 +1,5 @@
+import { execCommand } from "@getpaseo/plugin/server";
+import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { rmSync, writeFileSync } from "node:fs";
@@ -146,23 +148,25 @@ export class SpeechServer {
       const file = parts.find((p) => p.name === "file");
       if (!file || !file.data.length) throw new HttpError(400, "The form has no file.");
       const isWav = file.data.toString("ascii", 0, 4) === "RIFF" && file.data.toString("ascii", 8, 12) === "WAVE";
-      if (!isWav && (await this.builtin())) throw new HttpError(400, "The built-in engine reads WAV files only. Send WAV, or use the Python engine.");
+      const convert = (await this.builtin()) && !(isWav && directWav(file.data));
       const format = field("response_format") || "json";
       if (!["json", "text", "verbose_json", "srt", "vtt"].includes(format)) throw new HttpError(400, `response_format "${format}" is not supported.`);
       const model = field("model");
       const language = languageCode(field("language"));
-      const ext = isWav ? ".wav" : (/\.[a-z0-9]{1,5}$/i.exec(file.filename ?? "")?.[0] ?? ".bin");
+      const ext = convert ? ".bin" : isWav ? ".wav" : (/\.[a-z0-9]{1,5}$/i.exec(file.filename ?? "")?.[0] ?? ".bin");
       const tmp = join(cacheDir(), `speech-server-${randomUUID()}${ext}`);
-      writeFileSync(tmp, file.data);
+      const wav = convert ? tmp + ".wav" : tmp;
       let out;
       try {
+        writeFileSync(tmp, file.data, { mode: 0o600, flag: "wx" });
+        if (convert) await decodeMobileRecording(tmp, wav);
         out = await this.transcribe({
-          path: tmp,
+          path: wav,
           ...(model && (MODELS as readonly string[]).includes(model) ? { model } : {}),
           ...(language ? { language } : {}),
         });
       } finally {
-        rmSync(tmp, { force: true });
+        try { rmSync(tmp, { force: true }); } finally { if (convert) rmSync(wav, { force: true }); }
       }
       const duration = out.duration ?? 0;
       if (format === "text") return send(res, 200, out.text, "text/plain");
@@ -184,4 +188,53 @@ export class SpeechServer {
       if (!res.headersSent) send(res, status, { error: { message, type: status < 500 ? "invalid_request_error" : "server_error" } });
     }
   }
+}
+
+// Only pass through formats the ONNX WAV reader can decode without conversion.
+function directWav(b: Buffer): boolean {
+  let stride = 0;
+  for (let i = 12; i + 8 <= b.length; ) {
+    const tag = b.toString("ascii", i, i + 4);
+    const n = b.readUInt32LE(i + 4);
+    const start = i + 8;
+    if (n > b.length - start) return false;
+    if (tag === "fmt ") {
+      if (n < 16) return false;
+      const codec = b.readUInt16LE(start);
+      const channels = b.readUInt16LE(start + 2);
+      const rate = b.readUInt32LE(start + 4);
+      const bits = b.readUInt16LE(start + 14);
+      if (channels < 1 || channels > 8 || rate < 8000 || rate > 192000) return false;
+      if (!(codec === 1 && (bits === 16 || bits === 32)) && !(codec === 3 && bits === 32)) return false;
+      stride = channels * bits / 8;
+    }
+    if (tag === "data") return stride > 0 && n > 0 && n % stride === 0;
+    i = start + n + (n & 1);
+  }
+  return false;
+}
+
+// Probe the bytes, never the upload name. Do not allow network protocols or playlists.
+const formats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,aac,flac,amr,amrnb,amrwb,wav,caf,aiff,asf,qcp,ac3,eac3,wv,au,avi,flv,mpc,tta";
+let decoding = false;
+async function decodeMobileRecording(input: string, output: string) {
+  if (decoding) throw new HttpError(503, "Another recording is being decoded. Try again shortly.");
+  decoding = true;
+  try {
+    await execCommand("ffmpeg", [
+      "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file", "-format_whitelist", formats,
+      "-threads", "1", "-i", input, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+      "-c:a", "pcm_s16le", "-fs", String(MAX_BYTES), "-f", "wav", "-n", output,
+    ], { shell: false, timeout: 30000, maxBuffer: 65536 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new HttpError(503, "Install FFmpeg on the Paseo host or send PCM WAV audio.");
+    }
+    throw new HttpError(400, "Could not decode this recording. Check FFmpeg on the Paseo host.");
+  } finally {
+    decoding = false;
+  }
+  const { size } = await stat(output);
+  if (size <= 80) throw new HttpError(400, "No audio in the recording.");
+  if (size >= MAX_BYTES) throw new HttpError(413, "Decoded audio exceeds 50 MB.");
 }

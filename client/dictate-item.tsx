@@ -1,3 +1,4 @@
+import { useMessages } from "./i18n";
 import { useActionHandler, useComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
 import { Toggle } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
@@ -8,12 +9,7 @@ import { activeQuestionField, questionFieldSink } from "./question-field";
 /** The action that starts and stops dictation by keyboard; index.client.tsx binds it to Mod+Alt+D. */
 export const TOGGLE_ACTION = "toggle";
 
-const TITLES: Record<Phase, string> = {
-  idle: "Live Dictation",
-  loading: "Live Dictation: loading the model (press to cancel)",
-  listening: "Live Dictation: listening (press to stop)",
-  finishing: "Live Dictation: finishing the last words (press to cancel)",
-};
+
 
 const ICONS: Record<Exclude<Phase, "idle">, string> = {
   loading: "Loader",
@@ -77,6 +73,8 @@ function recordingIcon(accent: string): ComponentType<{ size: number; color: str
 
 export function createDictateItem(controller: DictationController) {
   return function DictateItem({ layout, theme }: PluginComposerItemProps) {
+    const { t } = useMessages();
+    const titles = { idle: "Live Dictation", loading: t("loadTip"), listening: t("listenTip"), finishing: t("finishTip") };
     const composer = useComposer();
     const state = useSyncExternalStore(controller.subscribe, controller.getState);
     const owner = useRef({}).current;
@@ -115,7 +113,7 @@ export function createDictateItem(controller: DictationController) {
     // `value` stays false so the button keeps its normal background; the icon marks recording.
     return (
       <Toggle
-        title={mine ? TITLES[state.phase] : "Live Dictation: dictating in another composer"}
+        title={mine ? titles[state.phase] : t("other")}
         icon={recording ? RecordingIcon : mine && state.phase !== "idle" ? ICONS[state.phase] : LogoIcon}
         value={false}
         disabled={!mine}

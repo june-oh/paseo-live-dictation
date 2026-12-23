@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (2026-12-24)
+
+- Let other plugins dictate into their own fields on desktop. Mira uses this for its side question box.
+
 ## 0.4.0 (2026-12-21)
 
 - Follow the Paseo interface language in settings and dictation controls. The plugin listing and settings now cover English, Korean, Japanese and Simplified Chinese.

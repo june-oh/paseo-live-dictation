@@ -12,6 +12,10 @@ Live DictationはCohere Transcribe 2を使い、話している間にPaseoの入
 
 入力欄の波形ボタンを押して話します。停止すると最後の言葉まで入力されます。リモート接続では接続先のマイクを使います。画面表示はPaseoの言語に従い、音声入力の言語は個別に選べます。
 
+## 他のプラグイン
+
+パソコンでは、Progress、Generative UI、Side Chat、Bots、Doc Viewer、Design Canvas、Annotations、Workboardの入力欄にも音声入力できます。設定の「他のプラグイン」で使うものをオンにしてください。入力欄をクリックすると、角に小さなボタンが表示されます。Miraには専用のボタンがあり、常に使えます。
+
 ## 録音形式と保存
 
 内蔵エンジンは通常のPCM WAVを直接読み込みます。M4A、AAC、MP3、WebM、Ogg、3GP、AMR、FLACなどの変換には接続先でFFmpegが必要です。対応コーデックは環境によって異なります。録音と変換後のWAVはそれぞれ50MBまでです。

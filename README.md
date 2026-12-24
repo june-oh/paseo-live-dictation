@@ -108,6 +108,10 @@ Live Dictation은 컴퓨터 마이크에 대고 말하는 동안 Paseo 입력창
 
 일반 PCM WAV는 그대로 인식합니다. M4A, AAC, MP3, Ogg, WebM, 3GP, AMR, FLAC 등은 연결한 컴퓨터에 FFmpeg가 필요합니다. 화면 언어는 Paseo 설정을 따릅니다. 받아쓰기 언어는 따로 선택할 수 있습니다.
 
+### 다른 플러그인에서 쓰는 법
+
+컴퓨터에서는 Progress, Generative UI, Side Chat, Bots, Doc Viewer, Design Canvas, Annotations, Workboard의 입력칸에도 받아쓸 수 있습니다. 설정의 다른 플러그인에서 쓰는 것만 켜세요. 입력칸을 누르면 모서리에 작은 버튼이 나타납니다. Mira는 자체 버튼이 있어 항상 됩니다.
+
 ### What you see
 
 <p align="center"><img src="assets/demo.gif" width="760" alt="Dictated English words appearing in the Paseo prompt one phrase at a time"></p>
@@ -115,6 +119,7 @@ Live Dictation은 컴퓨터 마이크에 대고 말하는 동안 Paseo 입력창
 - **Keyboard shortcut.** Press `Ctrl+Alt+D` on Windows or Linux, or `Cmd+Option+D` on macOS, to start or stop dictation. To dictate an answer to an agent, click the text field in the question card first. Otherwise, text goes into the composer.
 - **The button.** A waveform icon in the composer toolbar, next to Paseo's own buttons. It is not a microphone, so you can tell it apart from built-in dictation. Press it to start. While it records, it turns into a red stop icon. Press it again to stop.
 - **The listening row.** While the microphone is open, a red row appears above the composer. It shows a recording dot, a live waveform and the state (Starting, Listening, Finishing). It also shows the model in use and the memory it holds, for example `Nano · GPU 1.0 GB · RAM 0.9 GB`. The words themselves go into the prompt, not into this row.
+- **Other plugins.** Live Dictation can also write into the message boxes of Progress, Generative UI, Side Chat, Bots, Doc Viewer, Design Canvas, Annotations and Workboard. Turn on the ones you use under **Other plugins** in settings. Click into a field, and a small button appears at its corner. [Mira](https://github.com/june-oh/paseo-mira) has its own button and always works. This is for the desktop app.
 - **The model chip.** Click the model name in that row to switch between **Nano · Fast** and **2B · Accurate**. The choice applies from the next dictation.
 - **Stop or send.** Press Stop to insert the last words and close the microphone. Sending the message also closes it, but drops words that are not in the prompt yet.
 
@@ -178,6 +183,7 @@ DirectML is slower than CUDA. On an RTX 4090, Nano decoded 498 s of Korean speec
 | Latency | Low (0.32 s), Balanced (0.64 s), Accurate (1.28 s): how long the model waits before it commits a word |
 | Run on | Auto (the GPU when there is one: DirectML on Windows for the built-in engine, CUDA for Python), or CPU |
 | Free memory | After 10 minutes unused (default), 20 minutes, 1 hour, or never |
+| Other plugins | A switch for each supported plugin, off by default, and one for plugins that mark their own fields, on by default |
 | Speech server | Off (default), or On: an OpenAI-compatible endpoint on 127.0.0.1, port 8791 by default |
 
 Settings also has **Try it**, which checks the microphone without touching a prompt.
@@ -214,6 +220,16 @@ See [iPhone and Android](#iphone-and-android) to connect Paseo’s built-in micr
 - Automatic language detection decides from the first words. If they come out in the wrong language, pick the language in the settings.
 - The listening row appears above existing agent chats. In a new-agent draft, Paseo shows no plugin row, so only the red button shows that it records.
 - The desktop plugin button uses the daemon computer’s microphone. A remote daemon records the remote machine, so the button is hidden in the iOS and Android apps.
+
+### For plugin authors
+
+Add one prop to a text field, and people can dictate into it:
+
+```tsx
+<TextInput {...({ dataSet: { liveDictation: "on" } } as object)} />
+```
+
+You can also start dictation from your own button. [docs/for-plugins.md](docs/for-plugins.md) describes both ways.
 
 ### Development
 

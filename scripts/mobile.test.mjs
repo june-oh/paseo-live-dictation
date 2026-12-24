@@ -105,14 +105,14 @@ test("settings render the host URL and privacy notice on iOS and Android without
     "@getpaseo/plugin/client":{useSettings:()=>({status:"ready",values}),useRpc:()=>()=>{}},
     "@getpaseo/plugin/client/ui":new Proxy({},{get:(_,k)=>k}),
     "@tanstack/react-query":{useQuery:()=>({data:{ok:true,models:{"2b":true}}})},
-    "./live-panel":{},
+    "./live-panel":{}, "./fields":{}, "../shared/plugins":require("../shared/plugins.ts"),
     "./i18n":{...require("../client/i18n.ts"),useMessages:()=>({t})},
   };
   const exports={};
   new Function("require","exports",outputText)(name=>mocks[name]??require(name),exports);
   const render = exports.createSettingsScreen({});
   for(const platform of ["ios","android","web"]) {
-    const tree=render({theme:{},layout:{platform}});
+    const tree=render({theme:{colors:{}},layout:{platform}});
     const content=JSON.stringify(tree);
     assert.ok(content.includes("http://127.0.0.1:9888/v1"));
     assert.ok(content.includes(t("recordingNotice")));

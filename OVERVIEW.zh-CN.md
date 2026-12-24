@@ -12,6 +12,10 @@ Live Dictation 使用 Cohere Transcribe 2 在所连接的电脑上识别语音�
 
 点击输入框旁的波形按钮开始听写，点击停止后会补上最后几个字。远程连接时使用远端电脑的麦克风。界面语言跟随 Paseo，听写语言可以单独设置。
 
+## 其他插件
+
+在电脑端，也可以在 Progress、Generative UI、Side Chat、Bots、Doc Viewer、Design Canvas、Annotations 和 Workboard 的输入框中听写。在设置的“其他插件”中开启需要的插件。点击输入框后，角落会出现一个小按钮。Mira 有自己的按钮，始终可用。
+
 ## 录音格式和存储
 
 内置引擎可直接读取常规 PCM WAV。转换 M4A、AAC、MP3、WebM、Ogg、3GP、AMR、FLAC 等录音需要在所连接的电脑上安装 FFmpeg。实际支持的编码取决于 FFmpeg 版本。上传文件和转换后的 WAV 各限 50 MB。

@@ -11,6 +11,7 @@ import {
   downloadSubscription,
   listenSubscription,
   setupSubscription,
+  fieldsRpc,
   statusRpc,
   stopRpc,
   warmRpc,
@@ -64,6 +65,12 @@ export default function contribute(server: PluginServerContext) {
   }
 
   let speechError: string | null = null;
+  server.handle(fieldsRpc, async () => {
+    const state = await settings.read();
+    return state.status === "ready"
+      ? { marked: state.values.markedFields === "on", plugins: state.values.fieldPlugins }
+      : { marked: true, plugins: [] };
+  });
   server.handle(statusRpc, async () => ({ ...(await readStatus()), speechServerError: speechError }));
   async function readStatus() {
     const { engine, kind, device } = await current();

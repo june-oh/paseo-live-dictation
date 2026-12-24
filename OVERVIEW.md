@@ -22,6 +22,12 @@ OpenAI refers to the API format. With this URL, the connected computer transcrib
 
 Paseo's built-in dictation shows the text only after you stop talking, and in my use some words never reached the prompt. Here you see each word while you speak, so you can fix a mistake right away. Transcribe 2 also covers Korean, Japanese, Chinese and Arabic, where Paseo's local dictation offers only whisper-base.
 
+## Other plugins
+
+On desktop, you can also dictate into the message boxes of Progress, Generative UI, Side Chat, Bots, Doc Viewer, Design Canvas, Annotations and Workboard. Turn on the ones you use under Other plugins in settings. Click into a field, and a small button appears at its corner. Mira has its own button and always works.
+
+A plugin can also mark its own text fields for Live Dictation. The repository describes how in docs/for-plugins.md.
+
 ## How it works
 
 The button starts a speech worker on the daemon's computer. It records that computer's default microphone and runs the streaming method of [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming), which turns the offline Cohere Transcribe 2 model into a streaming recognizer. The built-in engine runs it with ONNX Runtime inside Paseo, so it needs no Python. The Python engine runs the original PyTorch package. The plugin never rewrites text it has inserted.

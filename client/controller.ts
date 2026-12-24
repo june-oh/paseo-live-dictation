@@ -13,6 +13,8 @@ export interface TextSink {
   focus?(options?: { selection?: { start: number; end: number } }): Promise<void>;
   /** A field outside the composer (a question card's answer): true once it is gone. */
   gone?(): boolean;
+  /** The same kind of field: true once its text was sent, so nothing more goes in. */
+  sent?(): boolean;
 }
 
 /** Where `next` differs from `prev`: the changed range in `prev` and how much longer `next` is. */
@@ -226,7 +228,9 @@ export class DictationController {
     // A question card closes when it is answered: stop, rather than write into nothing.
     const watch = sink.gone
       ? setInterval(() => {
-          if (this.id === id && sink.gone?.()) void this.stop();
+          if (this.id !== id) return;
+          if (sink.gone?.()) void this.stop();
+          else if (sink.sent?.()) this.cancel();
         }, 300)
       : null;
     let first = true;

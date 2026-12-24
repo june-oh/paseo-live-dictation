@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -22,6 +23,8 @@ import {
   setupSubscription,
   statusRpc,
 } from "../shared/dictation";
+import { PLUGINS } from "../shared/plugins";
+import { setAllowed } from "./fields";
 import type { DictationController } from "./controller";
 import { LivePanel } from "./live-panel";
 
@@ -143,6 +146,11 @@ export function createSettingsScreen(controller: DictationController) {
     }
     const values = settings.values;
     const save = (patch: Partial<typeof values>) => settings.save({ ...values, ...patch }, settings.revision);
+    const fieldPlugins = values.fieldPlugins ?? [];
+    const saveFields = async (patch: Partial<Pick<typeof values, "fieldPlugins" | "markedFields">>) => {
+      await save(patch);
+      setAllowed({ marked: (patch.markedFields ?? values.markedFields) !== "off", plugins: patch.fieldPlugins ?? fieldPlugins });
+    };
     const s = status.data;
     const cached = s?.models?.[values.model] === true;
     const engine = resolveEngine(values);
@@ -362,6 +370,22 @@ export function createSettingsScreen(controller: DictationController) {
           </SettingsCard>
         </SettingsSection>
 
+        {!mobile ? <SettingsSection title={t("plugins")}>
+          <SettingsCard>
+            <SettingsRow label={t("howTo")} hint={t("pluginsHelp")} />
+            <SettingsRow label="Mira" hint={t("miraHelp")}><Text style={{ color: theme.colors.foregroundMuted }}>{t("always")}</Text></SettingsRow>
+            {PLUGINS.map((plugin) => (
+              <SettingsSwitch
+                key={plugin.id}
+                label={plugin.name}
+                hint={t(plugin.hint)}
+                value={fieldPlugins.includes(plugin.id)}
+                onValueChange={(on) => void saveFields({ fieldPlugins: on ? [...fieldPlugins, plugin.id] : fieldPlugins.filter((id) => id !== plugin.id) })}
+              />
+            ))}
+            <SettingsSwitch label={t("marked")} hint={t("markedHelp")} value={values.markedFields !== "off"} onValueChange={(on) => void saveFields({ markedFields: on ? "on" : "off" })} />
+          </SettingsCard>
+        </SettingsSection> : null}
         {!mobile ? phoneGuide : null}
         {!mobile ? <SettingsSection title={t("tryIt")}>
           <SettingsCard>

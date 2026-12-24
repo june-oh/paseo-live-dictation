@@ -57,12 +57,23 @@ export const dictationSettings = defineSettings({
     speechServerPort: z.number().int().min(1024).max(65535).catch(8791).default(8791),
     // Keeps each transcript in a local file (speech-server.log in the plugin cache). Off by default.
     speechServerLog: z.enum(SPEECH_SERVER).catch("off").default("off"),
+    // Plugins whose fields show the microphone button (shared/plugins.ts). None until the user picks.
+    fieldPlugins: z.array(z.string().max(80)).max(100).catch([]).default([]),
+    // Fields that their own plugin marked for dictation.
+    markedFields: z.enum(SPEECH_SERVER).catch("on").default("on"),
   }),
 });
 
 export function resolveEngine(values: { engine?: Engine; python: string }): Engine {
   return values.engine ?? (values.python !== "python" ? "python" : "builtin");
 }
+
+/** Which fields outside the composer may show the button. Read when the user enters one. */
+export const fieldsRpc = defineRpc({
+  name: "dictation.fields",
+  input: z.object({}),
+  output: z.object({ marked: z.boolean(), plugins: z.array(z.string()) }),
+});
 
 export const statusRpc = defineRpc({
   name: "dictation.status",

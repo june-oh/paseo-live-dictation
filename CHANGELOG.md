@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.5.0 (2026-12-24)
+## 0.6.0 (2026-12-24)
+
+- Dictate into the message boxes of other plugins on desktop: Progress, Generative UI, Side Chat, Bots, Doc Viewer, Design Canvas, Annotations and Workboard. Turn each one on in settings. They are off by default. A small button then appears at the corner of the field you click into.
+- Let other plugins add support themselves. One prop on a text field is enough. See [docs/for-plugins.md](docs/for-plugins.md).
+- Mira always works and needs no switch. It has its own microphone button.
+- Stop dictation when the text in a plugin's field is sent or the field closes.
+
+## 0.5.0 (not released on its own)
 
 - Let other plugins dictate into their own fields on desktop. Mira uses this for its side question box.
 

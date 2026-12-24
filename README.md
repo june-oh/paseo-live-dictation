@@ -18,6 +18,7 @@ Live Dictation is a [Paseo](https://paseo.sh) plugin, listed on the [Paseo plugi
 - **Words appear while you speak.** Paseo's built-in dictation shows only a waveform until you finish.
 - **Runs on your own computer.** A GPU is fastest, and a CPU works too. [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), made streaming by [transcribe2-streaming](https://github.com/june-oh/transcribe2-streaming). Audio never leaves your computer.
 - **English, Korean and 12 more languages, detected automatically.** English and Korean are tested. The model also covers Japanese, Chinese, Arabic, Vietnamese and eight European languages.
+- **Works in other plugins too.** On desktop, dictate into [Mira](https://github.com/june-oh/paseo-mira), Progress, Side Chat, Bots and [five more](#what-you-see). A plugin author can [add support with one prop](docs/for-plugins.md).
 - **Your words stay in place.** Click elsewhere or edit the prompt while you talk, and the next words still follow the earlier ones.
 
 [iPhone and Android](#iphone-and-android) · [한국어](OVERVIEW.ko.md) · [日本語](OVERVIEW.ja.md) · [简体中文](OVERVIEW.zh-CN.md)
